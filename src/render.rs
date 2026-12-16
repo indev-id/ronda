@@ -53,7 +53,7 @@ fn severity_counts(report: &ComponentReport) -> String {
     count_severities(&severities.collect::<Vec<_>>())
 }
 
-fn count_severities(severities: &[Severity]) -> String {
+pub(crate) fn count_severities(severities: &[Severity]) -> String {
     format_severities(severities, |_, text| text)
 }
 
@@ -511,7 +511,7 @@ fn terminal_changes(out: &mut String, report: &Report, all: bool) {
 }
 
 /// `2 critical, 1 high in mongodb and ws`
-fn gains(action: &Action, count: fn(&[Severity]) -> String) -> String {
+pub(crate) fn gains(action: &Action, count: fn(&[Severity]) -> String) -> String {
     if action.fixes.is_empty() {
         return String::new();
     }

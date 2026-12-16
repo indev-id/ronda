@@ -33,6 +33,20 @@ docker run --rm -v "$PWD:/app:ro" ronda check /app
 
 No account, no config, no API key. Your folder is read-only.
 
+## What it needs
+
+Not much. It's one program of about 10 MB, with nothing else to install.
+
+| | |
+| --- | --- |
+| Memory | 128 MB is enough; about 5 MB while waiting for the next scan |
+| CPU | Half a core is plenty |
+| Disk | About 10 MB, or 22 MB as a Docker image |
+| System | Linux, macOS or Windows; Intel or ARM |
+| Network | Outgoing HTTPS only, no open ports, no database |
+
+<sub>Measured on Linux (ARM) with a real project of about 1,140 dependencies: 17 seconds, 87 MB at peak.</sub>
+
 ## Install
 
 With [Rust](https://rustup.rs) 1.88 or newer:
@@ -78,10 +92,17 @@ notifications:
 ronda watch
 ```
 
-Teams, Discord, Telegram, email and more work too: [Notifications](docs/notifications.md).
-
 **Tip:** set `GITHUB_TOKEN` to a [token without permissions](https://github.com/settings/personal-access-tokens/new).
 It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
+
+## Where it can notify you
+
+<img src="assets/channels/slack.svg" alt="" width="18" height="18" align="center"> Slack &nbsp;
+<img src="assets/channels/teams.svg" alt="" width="18" height="18" align="center"> Teams &nbsp;
+<img src="assets/channels/discord.svg" alt="" width="18" height="18" align="center"> Discord &nbsp;
+<img src="assets/channels/telegram.svg" alt="" width="18" height="18" align="center"> Telegram &nbsp;
+<img src="assets/channels/email.svg" alt="" width="18" height="18" align="center"> Email &nbsp;
+and [more](docs/notifications.md)
 
 ## "Isn't that just Dependabot?"
 

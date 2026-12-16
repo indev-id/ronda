@@ -20,6 +20,9 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
     pub title: String,
+    /// The version that the finding is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,6 +47,7 @@ pub fn from_report(report: &Report) -> Vec<Event> {
                 "Repository {} could not be read completely",
                 repository.name
             ),
+            version: None,
             detail: problem.clone(),
             url: None,
             follows: None,
@@ -61,6 +65,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
         kind,
         severity: None,
         title: String::new(),
+        version: None,
         detail: String::new(),
         url: None,
         follows: None,
@@ -88,6 +93,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
                 plural(update.fixes.len(), "vulnerability", "vulnerabilities")
             ) + &pulled_in,
             url: update.url.clone(),
+            version: Some(update.version.to_string()),
             ..event(EventKind::SecurityUpdate, &update.version.to_string())
         });
     }
@@ -185,6 +191,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
                 .map(|date| format!("released {}", date.date_naive()))
                 .unwrap_or_default(),
             url: update.url.clone(),
+            version: Some(update.version.to_string()),
             ..event(kind, &update.version.to_string())
         });
     }
@@ -244,6 +251,11 @@ impl Event {
         qualified(self.project.as_deref(), &self.component)
     }
 
+    /// The evidence is part of the identity, see `from_component`.
+    pub fn is_exploited(&self) -> bool {
+        self.fingerprint.ends_with("|exploited")
+    }
+
     pub fn wanted_by(&self, options: &ChannelOptions<'_>) -> bool {
         options.events.is_none_or(|kinds| {
             let related: &[EventKind] = match self.kind {
@@ -280,6 +292,7 @@ pub mod tests {
             kind,
             severity: (kind == EventKind::Vulnerability).then_some(Severity::Medium),
             title: title.into(),
+            version: None,
             detail: String::new(),
             url: Some("https://example.com/a".into()),
             follows: None,

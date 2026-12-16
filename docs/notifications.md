@@ -4,6 +4,18 @@ Add any number of channels. Findings of one scan arrive as one message per
 channel, split only when the platform's size limit requires it. Each finding is
 sent once; if a delivery fails, that channel gets it after the next scan.
 
+Every message starts with what matters most and leaves out parts without content:
+
+1. **No patch yet**: never shortened
+2. **Patch released**, for problems the channel heard about earlier
+3. **Do this next**: up to five upgrades, with what each one fixes
+4. **Vulnerabilities**: all of them up to five, otherwise the worst three and a count
+5. **End of life**, **new versions** and **checks that were incomplete**
+
+`ronda todo` and `ronda scan` show what was left out, and webhooks receive everything.
+An upgrade can be shown next to a vulnerability even if the channel leaves out
+`security_update`, because it says how to fix it.
+
 Findings link to the page where you can read more: the advisory, the release, the
 end-of-life page, or for a failed check the page to look at by hand.
 
@@ -57,7 +69,7 @@ notifications:
 
 ### Vulnerabilities without a patch
 
-These come first in every message and are never left out of a long one. The message
+These come first in every message and are never left out of a long one. It
 says if the maintainers of the project have confirmed the problem. When a fixed version
 appears, every channel that heard about the problem hears about the patch.
 
@@ -164,7 +176,7 @@ notifications:
   "event": "findings",
   "ronda_version": "0.1.0",
   "generated_at": "2026-12-16T08:00:00Z",
-  "title": "Ronda: 1 finding for redis",
+  "title": "Ronda: 1 critical vulnerability in redis",
   "findings": [
     {
       "fingerprint": "redis|vulnerability|CVE-2025-49844",
@@ -180,7 +192,9 @@ notifications:
 }
 ```
 
-Findings of a project also have `project`, e.g. `"project": "shop"`.
+Findings of a project also have `project`, e.g. `"project": "shop"`. Updates have
+`version`. If there is something to do about the findings, `actions` lists it in the same
+form as `ronda scan --format json`.
 
 `event` is `test` for `ronda test-notify`. With `secret` set, the header
 `X-Ronda-Signature-256` contains `sha256=` and the hex HMAC-SHA256 of the raw

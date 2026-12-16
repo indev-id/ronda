@@ -2,6 +2,7 @@
 
 mod email;
 mod format;
+mod message;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -12,9 +13,9 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 
 use crate::config::{Channel, Route, Telegram, Webhook};
-use crate::event::{Event, plural};
+use crate::event::Event;
 use crate::http::Http;
-use crate::model::{ComponentReport, Report};
+use crate::model::{Action, ComponentReport, Report};
 use crate::state::State;
 
 pub use format::{Markup, chunks};
@@ -28,30 +29,21 @@ pub struct Digest {
     pub ronda_version: &'static str,
     pub generated_at: DateTime<Utc>,
     pub title: String,
+    /// What to do about the findings, most urgent first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<Action>,
     pub findings: Vec<Event>,
 }
 
 impl Digest {
-    pub fn new(findings: Vec<Event>, generated_at: DateTime<Utc>) -> Self {
-        let mut components = findings.iter().map(Event::key).collect::<Vec<_>>();
-        components.sort_unstable();
-        components.dedup();
-        let title = match components.as_slice() {
-            [only] => format!(
-                "Ronda: {} for {only}",
-                plural(findings.len(), "finding", "findings")
-            ),
-            many => format!(
-                "Ronda: {} in {} components",
-                plural(findings.len(), "finding", "findings"),
-                many.len()
-            ),
-        };
+    pub fn new(findings: Vec<Event>, actions: &[Action], generated_at: DateTime<Utc>) -> Self {
+        let actions = message::relevant(&findings, actions);
         Self {
             event: "findings",
             ronda_version: env!("CARGO_PKG_VERSION"),
             generated_at,
-            title,
+            title: message::title(&findings, &actions),
+            actions,
             findings,
         }
     }
@@ -62,6 +54,7 @@ impl Digest {
             ronda_version: env!("CARGO_PKG_VERSION"),
             generated_at: Utc::now(),
             title: "Ronda: test message. This channel is set up correctly.".into(),
+            actions: Vec::new(),
             findings: Vec::new(),
         }
     }
@@ -94,7 +87,12 @@ pub fn pending(
                 .filter(|event| state.is_due(&name, event, report.generated_at, remind_after_days))
                 .cloned()
                 .collect::<Vec<_>>();
-            (!due.is_empty()).then(|| (index, Digest::new(due, report.generated_at)))
+            (!due.is_empty()).then(|| {
+                (
+                    index,
+                    Digest::new(due, &report.actions, report.generated_at),
+                )
+            })
         })
         .collect()
 }
@@ -276,6 +274,7 @@ mod tests {
                 EventKind::Vulnerability,
                 "CVE-1: <!channel> @everyone",
             )],
+            &[],
             Utc::now(),
         )
     }
