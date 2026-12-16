@@ -122,18 +122,27 @@ and [more](docs/notifications.md)
 
 ## "Isn't that just Dependabot?"
 
-Use both. Dependabot opens the pull requests, Ronda covers the rest:
+Fair question. Dependabot is good, and if your code is on GitHub you should turn it on.
+It even does one thing Ronda doesn't: it opens the pull request for you. Here is where
+they differ:
 
 | | Dependabot | Ronda |
 | --- | --- | --- |
-| Fixing | Opens a pull request | Gives you the command |
-| Code lives on | GitHub | Any git host or a folder |
-| Databases, proxies, servers | No | Yes |
-| No patch yet | No pull request | Alert now, and when it's out |
-| End-of-life dates | Not documented | Yes |
-| Tells you by | GitHub, email, command line | Slack, Teams, Telegram, email and more |
+| **Fixing** | Opens a pull request | Gives you the command, you run it |
+| **What you get** | An alert per vulnerability | One short list: this upgrade fixes these 38 |
+| **No patch yet** | No pull request, there is nothing to upgrade to | An alert now, and another when the patch is out |
+| **Where CVEs come from** | Advisories reviewed by GitHub | OSV, the projects' own advisories, NVD and CISA's list of exploited ones |
+| **Where your code lives** | Part of GitHub | Any git host, or a plain folder |
+| **Outside your repositories** | No | Databases, proxies, anything you list |
+| **Docker images** | Suggests newer tags | Newer tags, plus CVEs of the product inside |
+| **End of life** | Not in its documentation | Yes, with dates |
+| **Where you hear about it** | GitHub, email, command line | Slack, Teams, Discord, Telegram, email, your desktop and more |
 
-<sub>Based on [GitHub's documentation](https://docs.github.com/en/code-security/dependabot), December 2026.</sub>
+Our honest advice: use both. Let Dependabot open the small pull requests, and let Ronda
+tell you what's on fire across everything you run.
+
+<sub>Based on [GitHub's documentation](https://docs.github.com/en/code-security/dependabot)
+in December 2026. Something changed? [Tell us](https://github.com/indev-id/ronda/issues).</sub>
 
 ## What it can read
 
