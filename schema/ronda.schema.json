@@ -70,7 +70,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -80,9 +80,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -135,7 +141,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -145,9 +151,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -200,7 +212,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -210,9 +222,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -273,7 +291,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -283,9 +301,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -348,7 +372,7 @@
               "$ref": "#/$defs/Encryption"
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -362,9 +386,15 @@
               "type": "string"
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -454,7 +484,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -464,9 +494,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -519,7 +555,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -529,9 +565,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
@@ -565,6 +607,80 @@
           ]
         },
         {
+          "description": "Notification on the computer Ronda runs on. A click opens the report.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "quiet_hours": {
+              "description": "Stay quiet for this long after a notification, however often Ronda scans.\nOnly new critical or exploited vulnerabilities interrupt earlier.",
+              "type": "integer",
+              "format": "uint32",
+              "default": 24,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "desktop"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
           "description": "JSON POST to any HTTP endpoint.",
           "type": "object",
           "properties": {
@@ -584,7 +700,7 @@
               "default": true
             },
             "events": {
-              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "description": "Only send these kinds of findings. Defaults to all of them, and to\nvulnerabilities and their fixes for `desktop`.",
               "type": [
                 "array",
                 "null"
@@ -601,9 +717,15 @@
               }
             },
             "min_severity": {
-              "description": "Only send vulnerabilities and security updates rated at least this.",
-              "$ref": "#/$defs/Severity",
-              "default": "unknown"
+              "description": "Only send vulnerabilities and security updates rated at least this.\nDefaults to all, and to `high` for `desktop`.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Severity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",

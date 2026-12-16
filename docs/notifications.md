@@ -32,11 +32,11 @@ ronda test-notify slack
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `type` | required | `slack`, `teams`, `discord`, `telegram`, `email`, `mattermost`, `google_chat` or `webhook` |
+| `type` | required | `slack`, `teams`, `discord`, `telegram`, `email`, `mattermost`, `google_chat`, `desktop` or `webhook` |
 | `name` | the type | Must be unique within its project. Renaming a channel sends current findings again |
 | `enabled` | `true` | `false` keeps the channel silent |
-| `min_severity` | everything | Lowest severity for vulnerabilities and security updates |
-| `events` | all | Kinds of findings to send, see below |
+| `min_severity` | everything; `desktop`: `high` | Lowest severity for vulnerabilities and security updates |
+| `events` | all; `desktop`: `vulnerability`, `unpatched` and `security_update` | Kinds of findings to send, see below |
 | `components` | all | Names of the components this channel is about; `project/name` for one project |
 | `projects` | all | Names of the projects this channel is about. Only at the top level |
 
@@ -83,6 +83,49 @@ notifications:
     min_severity: high
     events: [unpatched]
 ```
+
+## Desktop
+
+A notification on your own computer. Click it to open the full report as Markdown.
+
+```yaml
+notifications:
+  - type: desktop
+    quiet_hours: 24      # optional, this is the default
+```
+
+```bash
+ronda test-notify desktop
+```
+
+It is made to leave you alone, even if Ronda scans every hour:
+
+- At most one notification in 24 hours. What is found in between is added to the next one.
+- Only new critical or exploited vulnerabilities do not wait.
+- Each finding is sent once, and only if it is rated high or worse. New versions are in
+  the report, but do not pop up; add them with `events`.
+- No sound.
+
+To keep Ronda running in the background while you are logged in:
+
+```bash
+ronda autostart
+```
+
+`ronda autostart --off` ends that. Programs started at login do not know the variables
+of your shell, so keep them in a `.env` file next to `ronda.yaml`.
+
+The report is `report.md` next to the state file, `.ronda/report.md` by default. It opens
+in the program your computer uses for `.md` files and always shows the latest scan that
+sent a notification.
+
+| System | Good to know |
+| --- | --- |
+| macOS | Allow notifications from Ronda when macOS asks. Ronda puts a small app into `~/Library/Application Support/Ronda` |
+| Linux | Needs `notify-send` 0.8 or newer for the click. Older versions show the path of the report |
+| Windows | Windows 10 or newer |
+
+This needs Ronda installed on the computer itself; a container cannot reach your desktop.
 
 ## Slack
 

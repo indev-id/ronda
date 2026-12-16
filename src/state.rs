@@ -90,6 +90,11 @@ impl State {
         }
     }
 
+    /// When the channel last heard something.
+    pub fn last_sent(&self, channel: &str) -> Option<DateTime<Utc>> {
+        self.channels.get(channel)?.values().map(|d| d.sent).max()
+    }
+
     pub fn mark_sent(&mut self, channel: &str, events: &[Event], now: DateTime<Utc>) {
         let sent = self.channels.entry(channel.to_owned()).or_default();
         for event in events {

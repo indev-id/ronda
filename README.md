@@ -84,6 +84,7 @@ settings:
   timezone: Asia/Jakarta
 
 notifications:
+  - type: desktop            # on your computer; click it to open the report
   - type: slack
     webhook_url: ${SLACK_WEBHOOK_URL}
 ```
@@ -91,6 +92,9 @@ notifications:
 ```bash
 ronda watch
 ```
+
+Or let it start when you log in, with `ronda autostart`. It won't nag: at most one
+desktop notification a day, unless something critical comes up.
 
 **Tip:** set `GITHUB_TOKEN` to a [token without permissions](https://github.com/settings/personal-access-tokens/new).
 It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
@@ -152,6 +156,7 @@ Private repositories and several projects in one file work too:
 | `ronda scan` | Everything; `--fail-on high` fails a CI job |
 | `ronda report` | Full report as Markdown |
 | `ronda watch` | Keep running and notify on a schedule |
+| `ronda autostart` | Start `watch` when you log in |
 | `ronda test-notify` | Send a test message |
 
 The rest is in `ronda help`.

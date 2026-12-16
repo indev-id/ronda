@@ -129,6 +129,7 @@ pub async fn notify_about(
         &loaded.channels,
         &mut state,
         loaded.config.settings.remind_after_days,
+        &loaded.report_file(),
     )
     .await;
     state.save(&loaded.state_file)?;

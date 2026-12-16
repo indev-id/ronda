@@ -25,6 +25,17 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # A real notification and a real login item, as a user would set them up.
+      - if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          printf 'version: 1\nstack: [{package: npm:ip, version: "2.0.1"}]\nnotifications: [{type: desktop}]\n' > desktop.yaml
+          cargo run --locked -- --config desktop.yaml test-notify
+          cargo run --locked -- --config desktop.yaml scan --notify
+          cargo run --locked -- --config desktop.yaml scan --notify 2>&1 | grep 'Nothing new to send'
+          test -s .ronda/report.md
+          cargo run --locked -- --config desktop.yaml autostart
+          cargo run --locked -- --config desktop.yaml autostart --off
 
   installer:
     runs-on: ubuntu-latest

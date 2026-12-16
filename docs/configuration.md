@@ -299,6 +299,9 @@ Values are inserted after the YAML was parsed, so special characters in a secret
 need no escaping. `ronda scan` without `--notify` does not need the variables used
 under `notifications`.
 
+Variables can also be in a `.env` file next to `ronda.yaml`, one `NAME=value` per line.
+Those that are set in the environment take precedence. Keep that file out of git.
+
 Ronda itself reads:
 
 | Variable | Meaning |

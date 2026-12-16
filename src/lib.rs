@@ -8,6 +8,7 @@
 
 pub mod add;
 pub mod analysis;
+pub mod autostart;
 pub mod cache;
 pub mod catalog;
 pub mod cli;

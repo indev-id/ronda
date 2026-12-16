@@ -305,6 +305,17 @@ fn enabled() -> bool {
     true
 }
 
+fn quiet_hours() -> u32 {
+    24
+}
+
+/// What is worth interrupting somebody for.
+const DESKTOP_EVENTS: &[EventKind] = &[
+    EventKind::Vulnerability,
+    EventKind::Unpatched,
+    EventKind::SecurityUpdate,
+];
+
 macro_rules! channels {
     ($($(#[$meta:meta])* $name:ident { $($(#[$field_meta:meta])* $field:ident: $ty:ty,)* })*) => {
         $(
@@ -320,9 +331,10 @@ macro_rules! channels {
                 #[serde(default = "enabled")]
                 pub enabled: bool,
                 /// Only send vulnerabilities and security updates rated at least this.
-                #[serde(default)]
-                pub min_severity: Severity,
-                /// Only send these kinds of findings. Defaults to all of them.
+                /// Defaults to all, and to `high` for `desktop`.
+                pub min_severity: Option<Severity>,
+                /// Only send these kinds of findings. Defaults to all of them, and to
+                /// vulnerabilities and their fixes for `desktop`.
                 pub events: Option<Vec<EventKind>>,
                 /// Only send findings about these component names. Defaults to all.
                 /// `project/name` selects a component of one project.
@@ -383,6 +395,13 @@ channels! {
     GoogleChat {
         webhook_url: Secret,
     }
+    /// Notification on the computer Ronda runs on. A click opens the report.
+    Desktop {
+        /// Stay quiet for this long after a notification, however often Ronda scans.
+        /// Only new critical or exploited vulnerabilities interrupt earlier.
+        #[serde(default = "quiet_hours")]
+        quiet_hours: u32,
+    }
     /// JSON POST to any HTTP endpoint.
     Webhook {
         url: Secret,
@@ -415,6 +434,7 @@ pub enum Channel {
     Email(Email),
     Mattermost(Mattermost),
     GoogleChat(GoogleChat),
+    Desktop(Desktop),
     Webhook(Webhook),
 }
 
@@ -449,14 +469,18 @@ impl Route {
 
 impl Channel {
     pub fn options(&self) -> ChannelOptions<'_> {
+        let (min_severity, events) = match self {
+            Self::Desktop(_) => (Severity::High, Some(DESKTOP_EVENTS)),
+            _ => (Severity::default(), None),
+        };
         macro_rules! options {
             ($($variant:ident => $kind:literal),*) => {
                 match self {
                     $(Self::$variant(c) => ChannelOptions {
                         name: c.name.as_deref().unwrap_or($kind),
                         enabled: c.enabled,
-                        min_severity: c.min_severity,
-                        events: c.events.as_deref(),
+                        min_severity: c.min_severity.unwrap_or(min_severity),
+                        events: c.events.as_deref().or(events),
                         components: c.components.as_deref(),
                         projects: c.projects.as_deref(),
                     },)*
@@ -466,7 +490,7 @@ impl Channel {
         options!(
             Slack => "slack", Teams => "teams", Discord => "discord", Telegram => "telegram",
             Email => "email", Mattermost => "mattermost", GoogleChat => "google_chat",
-            Webhook => "webhook"
+            Desktop => "desktop", Webhook => "webhook"
         )
     }
 
@@ -485,6 +509,7 @@ impl Channel {
             | Self::Discord(Discord { webhook_url, .. })
             | Self::Mattermost(Mattermost { webhook_url, .. })
             | Self::GoogleChat(GoogleChat { webhook_url, .. }) => check_url(webhook_url),
+            Self::Desktop(_) => Ok(()),
             Self::Webhook(webhook) => {
                 check_url(&webhook.url)?;
                 for (name, value) in &webhook.headers {
@@ -872,6 +897,11 @@ impl Loaded {
         self.state_file.with_file_name("cache")
     }
 
+    /// The report that a click on a desktop notification opens.
+    pub fn report_file(&self) -> PathBuf {
+        self.state_file.with_file_name("report.md")
+    }
+
     /// What earlier scans found.
     pub fn history_file(&self) -> PathBuf {
         self.state_file.with_extension("history.json")
@@ -897,6 +927,51 @@ impl Loaded {
     }
 }
 
+/// Variables from a file such as Docker Compose reads: `NAME=value` per line.
+fn env_file(path: &Path) -> Result<BTreeMap<String, String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(parse_env(&text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+fn parse_env(text: &str) -> BTreeMap<String, String> {
+    let lines = text.lines().map(str::trim).filter(|l| !l.starts_with('#'));
+    lines
+        .filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            let name = name.strip_prefix("export ").unwrap_or(name).trim();
+            let value = value.trim();
+            let quoted = ['"', '\'']
+                .iter()
+                .find_map(|q| value.strip_prefix(*q)?.split_once(*q));
+            let value = match quoted {
+                Some((inside, _)) => inside,
+                None => value.split(" #").next().unwrap_or_default().trim_end(),
+            };
+            Some((name.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// Variables the configuration gets from the shell only. A program started at login
+/// does not have them.
+pub fn shell_only(path: &Path) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(path)?;
+    let base = path.parent().unwrap_or_else(|| Path::new(""));
+    let saved = env_file(&base.join(".env"))?;
+    let only = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    parse(&text, Scope::AllowMissingEnv, &|name| {
+        let value = std::env::var(name).ok();
+        if value.is_some() && !saved.contains_key(name) {
+            only.borrow_mut().insert(name.to_owned());
+        }
+        value.or_else(|| saved.get(name).cloned())
+    })?;
+    Ok(only.into_inner().into_iter().collect())
+}
+
 pub fn load(path: &Path, scope: Scope) -> Result<Loaded> {
     let text = std::fs::read_to_string(path).with_context(|| {
         format!(
@@ -904,9 +979,15 @@ pub fn load(path: &Path, scope: Scope) -> Result<Loaded> {
             path.display()
         )
     })?;
-    let mut loaded = parse(&text, scope, &|name| std::env::var(name).ok())
-        .with_context(|| format!("invalid configuration in {}", path.display()))?;
     let base = path.parent().unwrap_or_else(|| Path::new(""));
+    let saved = env_file(&base.join(".env"))?;
+    let env = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .or_else(|| saved.get(name).cloned())
+    };
+    let mut loaded = parse(&text, scope, &env)
+        .with_context(|| format!("invalid configuration in {}", path.display()))?;
     for repository in &mut loaded.repositories {
         if let Location::Folder(folder) = &mut repository.location {
             *folder = base.join(&*folder);
@@ -1276,6 +1357,15 @@ mod tests {
     }
 
     const MINIMAL: &str = "version: 1\nstack:\n  - repo: redis/redis\n    version: \"7.2.4\"\n";
+
+    #[test]
+    fn reads_env_files() {
+        let text = "# no\nA=1 # yes\nexport B=\"x # y\" # z\n\nC='a=b'\nD=a#b\r\nbroken\nE=";
+        let found = parse_env(text);
+        let values = ["A", "B", "C", "D", "E"].map(|name| found[name].as_str());
+        assert_eq!(values, ["1", "x # y", "a=b", "a#b", ""]);
+        assert_eq!(found.len(), 5);
+    }
 
     #[test]
     fn minimal_config_gets_defaults_and_catalog() {

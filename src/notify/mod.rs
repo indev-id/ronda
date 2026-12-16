@@ -1,21 +1,25 @@
 //! Delivers new findings to chat, email and webhooks.
 
+mod desktop;
 mod email;
 mod format;
 mod message;
 
+use std::path::Path;
+
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
 use reqwest::RequestBuilder;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use crate::config::{Channel, Route, Telegram, Webhook};
+use crate::config::{Channel, EventKind, Route, Telegram, Webhook};
 use crate::event::Event;
 use crate::http::Http;
-use crate::model::{Action, ComponentReport, Report};
+use crate::model::{Action, ComponentReport, Report, Severity};
+use crate::render::markdown;
 use crate::state::State;
 
 pub use format::{Markup, chunks};
@@ -67,6 +71,12 @@ pub struct DeliveryResult {
     pub error: Option<String>,
 }
 
+/// Whether a finding is worth breaking the quiet time for.
+fn interrupts(event: &Event) -> bool {
+    matches!(event.kind, EventKind::Vulnerability | EventKind::Unpatched)
+        && (event.severity == Some(Severity::Critical) || event.is_exploited())
+}
+
 /// The findings each enabled channel has not received yet.
 pub fn pending(
     report: &Report,
@@ -87,6 +97,17 @@ pub fn pending(
                 .filter(|event| state.is_due(&name, event, report.generated_at, remind_after_days))
                 .cloned()
                 .collect::<Vec<_>>();
+            if let Channel::Desktop(desktop) = &route.channel {
+                let quiet = Duration::hours(desktop.quiet_hours.into());
+                let last = state.last_sent(&name);
+                // What is held back stays due and comes with the next one.
+                if last.is_some_and(|last| report.generated_at - last < quiet)
+                    && !due.iter().any(interrupts)
+                {
+                    tracing::debug!(channel = %name, findings = due.len(), "held back");
+                    return None;
+                }
+            }
             (!due.is_empty()).then(|| {
                 (
                     index,
@@ -105,6 +126,7 @@ pub async fn deliver(
     channels: &[Route],
     state: &mut State,
     remind_after_days: Option<u32>,
+    report_file: &Path,
 ) -> Vec<DeliveryResult> {
     let components = report
         .components
@@ -116,7 +138,16 @@ pub async fn deliver(
     let mut results = Vec::new();
     for (index, digest) in pending(report, events, channels, state, remind_after_days) {
         let name = channels[index].name();
-        let error = match send(http, &channels[index].channel, &digest).await {
+        let channel = &channels[index].channel;
+        let written = match channel {
+            Channel::Desktop(_) => write_report(report_file, &markdown(report)),
+            _ => Ok(()),
+        };
+        let sent = match written {
+            Ok(()) => send(http, channel, &digest, report_file).await,
+            Err(error) => Err(error),
+        };
+        let error = match sent {
             Ok(()) => {
                 state.mark_sent(&name, &digest.findings, report.generated_at);
                 tracing::info!(channel = %name, findings = digest.findings.len(), "notified");
@@ -141,9 +172,23 @@ pub async fn deliver(
     results
 }
 
-pub async fn send(http: &Http, channel: &Channel, digest: &Digest) -> Result<()> {
+pub fn write_report(path: &Path, text: &str) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// `report_file` is what a click on a desktop notification opens.
+pub async fn send(
+    http: &Http,
+    channel: &Channel,
+    digest: &Digest,
+    report_file: &Path,
+) -> Result<()> {
     let post = |url: &str, body: Value| http.client().post(url).json(&body);
     let requests: Vec<RequestBuilder> = match channel {
+        Channel::Desktop(_) => return desktop::send(digest, report_file).await,
         Channel::Email(config) => return email::send(config, digest).await,
         Channel::Webhook(config) => vec![webhook_request(http, config, digest)?],
         Channel::Telegram(config) => telegram_requests(http, TELEGRAM_API, config, digest),
@@ -254,13 +299,10 @@ fn webhook_request(http: &Http, config: &Webhook, digest: &Digest) -> Result<Req
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use std::time::Duration;
-
     use wiremock::matchers::{body_partial_json, header_exists, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::config::EventKind;
     use crate::event::tests::sample;
 
     fn channel(yaml: &str) -> Channel {
@@ -280,7 +322,7 @@ mod tests {
     }
 
     fn http() -> Http {
-        Http::with_backoff(Duration::from_millis(1)).unwrap()
+        Http::with_backoff(std::time::Duration::from_millis(1)).unwrap()
     }
 
     #[tokio::test]
@@ -305,7 +347,9 @@ mod tests {
                 "{{type: {kind}, webhook_url: '{}/{kind}'}}",
                 server.uri()
             ));
-            send(&http(), &channel, &digest()).await.unwrap();
+            send(&http(), &channel, &digest(), Path::new("unused"))
+                .await
+                .unwrap();
         }
         let slack = &server.received_requests().await.unwrap()[0];
         assert!(!String::from_utf8_lossy(&slack.body).contains("<!channel>"));
@@ -323,7 +367,9 @@ mod tests {
             "{{type: webhook, url: '{}', secret: s3cret, headers: {{x-team: ops}}}}",
             server.uri()
         ));
-        send(&http(), &channel, &digest()).await.unwrap();
+        send(&http(), &channel, &digest(), Path::new("unused"))
+            .await
+            .unwrap();
         let request = &server.received_requests().await.unwrap()[0];
         assert_eq!(request.headers["x-team"], "ops");
         let mut mac = Hmac::<Sha256>::new_from_slice(b"s3cret").unwrap();
@@ -348,6 +394,61 @@ mod tests {
             serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
         assert_eq!(body["message_thread_id"], 7);
         assert!(body["text"].as_str().unwrap().contains("&lt;!channel&gt;"));
+    }
+
+    #[test]
+    fn the_desktop_stays_quiet_unless_it_is_urgent() {
+        let channels = [Route {
+            project: None,
+            channel: channel("{type: desktop}"),
+        }];
+        let start = Utc::now();
+        let mut state = State::default();
+        let event = |title: &str, kind, severity| Event {
+            severity,
+            ..sample("redis", kind, title)
+        };
+        let high = |title: &str| event(title, EventKind::Vulnerability, Some(Severity::High));
+        let due = |events: &[Event], state: &State, hours: i64| {
+            let report = Report {
+                generated_at: start + Duration::hours(hours),
+                ..report()
+            };
+            let pending = pending(&report, events, &channels, state, None);
+            pending
+                .first()
+                .map_or(0, |(_, digest)| digest.findings.len())
+        };
+        // New versions and lesser problems never pop up by default.
+        let calm = [
+            event("8.0", EventKind::Major, None),
+            event("m", EventKind::Vulnerability, Some(Severity::Medium)),
+        ];
+        assert_eq!(due(&calm, &state, 0), 0);
+
+        assert_eq!(due(&[high("a")], &state, 0), 1);
+        state.mark_sent("desktop", &[high("a")], start);
+        // Hourly scans: nothing is repeated, and news waits for the next day.
+        let news = [high("a"), high("b"), high("c")];
+        assert_eq!(due(&news, &state, 1), 0);
+        assert_eq!(due(&news, &state, 23), 0);
+        assert_eq!(due(&news, &state, 24), 2);
+        // Except for what cannot wait, which takes the rest along.
+        let critical = event("d", EventKind::Vulnerability, Some(Severity::Critical));
+        assert_eq!(due(&[&news[..], &[critical]].concat(), &state, 1), 3);
+    }
+
+    fn report() -> Report {
+        Report {
+            ronda_version: "0",
+            generated_at: Utc::now(),
+            changes: None,
+            actions: Vec::new(),
+            components: Vec::new(),
+            errors: Vec::new(),
+            repositories: Vec::new(),
+            inventory: std::collections::BTreeSet::new(),
+        }
     }
 
     #[tokio::test]
@@ -375,19 +476,19 @@ mod tests {
                 server.uri()
             )),
         ];
-        let report = Report {
-            ronda_version: "0",
-            generated_at: Utc::now(),
-            changes: None,
-            actions: Vec::new(),
-            components: Vec::new(),
-            errors: Vec::new(),
-            repositories: Vec::new(),
-            inventory: std::collections::BTreeSet::new(),
-        };
+        let report = report();
         let events = [sample("redis", EventKind::Major, "8.0")];
         let mut state = State::default();
-        let results = deliver(&http(), &report, &events, &channels, &mut state, None).await;
+        let results = deliver(
+            &http(),
+            &report,
+            &events,
+            &channels,
+            &mut state,
+            None,
+            Path::new("unused"),
+        )
+        .await;
         assert!(results[0].error.is_none());
         let error = results[1].error.as_ref().unwrap();
         assert!(!error.contains("secret-token"), "{error}");

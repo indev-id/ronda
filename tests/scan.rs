@@ -953,7 +953,16 @@ async fn unpatched_vulnerabilities_are_followed_up() {
             .flat_map(|(_, digest)| &digest.findings)
             .map(|event| event.title.clone())
             .collect::<Vec<_>>();
-        ronda::notify::deliver(&http, report, &events, &loaded.channels, state, None).await;
+        ronda::notify::deliver(
+            &http,
+            report,
+            &events,
+            &loaded.channels,
+            state,
+            None,
+            Path::new("unused"),
+        )
+        .await;
         titles
     };
     // Without the first alert, the patch is no news for this channel.

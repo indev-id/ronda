@@ -20,7 +20,7 @@ use crate::package::Source;
 use crate::scan::Scanner;
 use crate::sources::Endpoints;
 use crate::state::State;
-use crate::{add, catalog, event, history, render, repository, watch};
+use crate::{add, autostart, catalog, event, history, render, repository, watch};
 
 const STARTER: &str = include_str!("../examples/starter.yaml");
 
@@ -91,6 +91,12 @@ enum Command {
     TestNotify {
         /// Channel name; defaults to every enabled channel.
         channel: Option<String>,
+    },
+    /// Run `ronda watch` in the background whenever you are logged in.
+    Autostart {
+        /// Stop doing that.
+        #[arg(long)]
+        off: bool,
     },
     /// Print the JSON Schema of the configuration file.
     Schema,
@@ -257,6 +263,7 @@ async fn dispatch(cli: &Cli) -> Result<u8> {
         Command::Watch => watch::run(&cli.config, &Http::new()?).await.map(|()| 0),
         Command::Validate { allow_missing_env } => validate(&cli.config, *allow_missing_env),
         Command::TestNotify { channel } => test_notify(&cli.config, channel.as_deref()).await,
+        Command::Autostart { off } => start_with_login(&cli.config, *off),
         Command::Schema => {
             anstream::print!("{}", config::json_schema());
             Ok(0)
@@ -627,6 +634,35 @@ fn validate(path: &Path, allow_missing_env: bool) -> Result<u8> {
     Ok(0)
 }
 
+fn start_with_login(path: &Path, off: bool) -> Result<u8> {
+    if off {
+        anstream::println!("{}", autostart::disable()?);
+        return Ok(0);
+    }
+    let loaded = config::load(path, Scope::Full)?;
+    let shell = config::shell_only(path)?;
+    let (optional, required): (Vec<_>, Vec<_>) =
+        shell.into_iter().partition(|name| name == "GITHUB_TOKEN");
+    let file = path.with_file_name(".env");
+    ensure!(
+        required.is_empty(),
+        "only set in this shell, not after a login: {}; write them into {} as NAME=value",
+        required.join(", "),
+        file.display()
+    );
+    if loaded.channels.is_empty() {
+        anstream::eprintln!("No notifications are configured, so you would not hear anything.");
+    }
+    if !optional.is_empty() {
+        anstream::eprintln!(
+            "GITHUB_TOKEN is only set in this shell; add it to {} to use it.",
+            file.display()
+        );
+    }
+    anstream::println!("{}", autostart::enable(path)?);
+    Ok(0)
+}
+
 async fn test_notify(path: &Path, name: Option<&str>) -> Result<u8> {
     let loaded = config::load(path, Scope::Full)?;
     let channels = loaded
@@ -649,9 +685,17 @@ async fn test_notify(path: &Path, name: Option<&str>) -> Result<u8> {
     );
     let http = Http::new()?;
     let mut code = 0;
+    let report = loaded.report_file();
+    let desktop = |route: &&config::Route| matches!(route.channel, config::Channel::Desktop(_));
+    if channels.iter().any(desktop) && !report.exists() {
+        notify::write_report(
+            &report,
+            "# Ronda\n\nIt works. After a scan, your report is here.\n",
+        )?;
+    }
     for route in channels {
         let name = route.name();
-        match notify::send(&http, &route.channel, &Digest::test()).await {
+        match notify::send(&http, &route.channel, &Digest::test(), &report).await {
             Ok(()) => anstream::println!("{name}: sent"),
             Err(error) => {
                 anstream::eprintln!("{name}: failed: {error:#}");
