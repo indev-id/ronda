@@ -203,7 +203,9 @@ notifications:
 
 ## Webhook
 
-Sends JSON to any endpoint, for systems without their own channel type.
+Optional. Sends JSON to any HTTP address, for systems without their own channel type or
+to automate what happens next. [Automation](automation.md) shows how to let an AI triage
+the findings and create tasks.
 
 ```yaml
 notifications:
@@ -218,25 +220,52 @@ notifications:
 {
   "event": "findings",
   "ronda_version": "0.1.0",
-  "generated_at": "2026-12-16T08:00:00Z",
-  "title": "Ronda: 1 critical vulnerability in redis",
+  "generated_at": "2026-12-17T08:00:00Z",
+  "title": "Ronda: 1 critical vulnerability, 1 upgrade to do in next",
+  "actions": [
+    {
+      "kind": "upgrade",
+      "title": "Upgrade next 14.2.0 → 15.5.29",
+      "changes": [{ "name": "next", "from": "14.2.0", "to": "15.5.29" }],
+      "level": "major",
+      "fixes": [{ "component": "next", "id": "CVE-2025-29927", "severity": "critical" }],
+      "known_exploited": false,
+      "notes": ["Support for 14 ended on 2025-10-26"]
+    }
+  ],
   "findings": [
     {
-      "fingerprint": "redis|vulnerability|CVE-2025-49844",
-      "component": "redis",
-      "current_version": "7.2.4",
+      "fingerprint": "next|vulnerability|CVE-2025-29927",
+      "component": "next",
+      "current_version": "14.2.0",
       "kind": "vulnerability",
       "severity": "critical",
-      "title": "CVE-2025-49844: Lua Use-After-Free may lead to remote code execution",
-      "detail": "CVSS 9.9, EPSS 81%, fixed in 7.2.11",
-      "url": "https://github.com/redis/redis/security/advisories/GHSA-4789-qfc9-5f9q"
+      "title": "CVE-2025-29927: Authorization Bypass in Next.js Middleware",
+      "detail": "CVSS 9.1, EPSS 99%, fixed in 14.2.25",
+      "url": "https://osv.dev/vulnerability/GHSA-f82v-jwr5-mffw",
+      "vulnerability": {
+        "id": "CVE-2025-29927",
+        "aliases": ["GHSA-f82v-jwr5-mffw"],
+        "summary": "Authorization Bypass in Next.js Middleware",
+        "severity": "critical",
+        "cvss_score": 9.1,
+        "confidence": "confirmed",
+        "fixed_in": "14.2.25",
+        "known_exploited": false,
+        "epss": 0.99225,
+        "url": "https://osv.dev/vulnerability/GHSA-f82v-jwr5-mffw",
+        "sources": ["osv"],
+        "confirmed_by_maintainers": true,
+        "published": "2025-03-21T15:20:12Z"
+      }
     }
   ]
 }
 ```
 
 Findings of a project also have `project`, e.g. `"project": "shop"`. Updates have
-`version`. If there is something to do about the findings, `actions` lists it in the same
+`version`. Actions in a repository also have `files`, and `command` if one command does it.
+If there is something to do about the findings, `actions` lists it in the same
 form as `ronda scan --format json`.
 
 `event` is `test` for `ronda test-notify`. With `secret` set, the header

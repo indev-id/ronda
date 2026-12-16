@@ -118,7 +118,12 @@ It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
 <img src="assets/channels/discord.svg" alt="" width="18" height="18" align="texttop"> Discord &nbsp;
 <img src="assets/channels/telegram.svg" alt="" width="18" height="18" align="texttop"> Telegram &nbsp;
 <img src="assets/channels/email.svg" alt="" width="18" height="18" align="texttop"> Email &nbsp;
+<img src="assets/channels/webhook.svg" alt="" width="18" height="18" align="texttop"> Webhook &nbsp;
 and [more](docs/notifications.md)
+
+**Want AI to pick it up from here?** Optional: send the findings to any HTTP address and
+let your own automation sort them, create tasks or open a pull request.
+[Here's how](docs/automation.md), with a script to start from.
 
 ## "Isn't that just Dependabot?"
 
@@ -186,6 +191,7 @@ The rest is in `ronda help`.
 
 [Configuration](docs/configuration.md) ·
 [Notifications](docs/notifications.md) ·
+[Automation](docs/automation.md) ·
 [Deployment](docs/deployment.md) ·
 [How it works](docs/how-it-works.md) ·
 [Let an AI write your config](docs/ai-guide.md) ·

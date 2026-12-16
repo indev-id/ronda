@@ -7,6 +7,7 @@
 - [AI guide](docs/ai-guide.md): procedure and rules for writing ronda.yaml. Read this first.
 - [Configuration](docs/configuration.md): every option with type and default
 - [Notifications](docs/notifications.md): channels and filters
+- [Automation](docs/automation.md): webhook, AI triage, example receiver
 - [JSON Schema](schema/ronda.schema.json): machine-readable configuration format
 - [Deployment](docs/deployment.md)
 - [How it works](docs/how-it-works.md): sources, matching, limits

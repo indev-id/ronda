@@ -27,6 +27,9 @@ pub struct Event {
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The facts, for programs that should not have to read `title` and `detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vulnerability: Option<Box<Vulnerability>>,
     /// Only for channels that were told about this finding without a patch.
     #[serde(skip)]
     pub follows: Option<String>,
@@ -50,6 +53,7 @@ pub fn from_report(report: &Report) -> Vec<Event> {
             version: None,
             detail: problem.clone(),
             url: None,
+            vulnerability: None,
             follows: None,
         })
     });
@@ -68,6 +72,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
         version: None,
         detail: String::new(),
         url: None,
+        vulnerability: None,
         follows: None,
     };
     let mut events = Vec::new();
@@ -126,6 +131,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
                 url: release
                     .and_then(|u| u.url.clone())
                     .or_else(|| Some(vulnerability.url.clone())),
+                vulnerability: Some(Box::new(vulnerability.clone())),
                 follows: Some(told.clone()),
                 ..event(EventKind::SecurityUpdate, &format!("{key}|patched"))
             });
@@ -139,6 +145,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
             },
             detail: vulnerability_detail(vulnerability),
             url: Some(vulnerability.url.clone()),
+            vulnerability: Some(Box::new(vulnerability.clone())),
             fingerprint: told,
             ..event(
                 if vulnerability.is_unpatched() {
@@ -295,6 +302,7 @@ pub mod tests {
             version: None,
             detail: String::new(),
             url: Some("https://example.com/a".into()),
+            vulnerability: None,
             follows: None,
         }
     }
