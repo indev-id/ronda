@@ -51,6 +51,17 @@ fn severity_counts(report: &ComponentReport) -> String {
 }
 
 fn count_severities(severities: &[Severity]) -> String {
+    format_severities(severities, |_, text| text)
+}
+
+/// The same with every count in the colour of its level.
+fn paint_severities(severities: &[Severity]) -> String {
+    format_severities(severities, |severity, text| {
+        paint(severity_style(severity), text)
+    })
+}
+
+fn format_severities(severities: &[Severity], format: fn(Severity, String) -> String) -> String {
     [
         Severity::Critical,
         Severity::High,
@@ -65,7 +76,7 @@ fn count_severities(severities: &[Severity]) -> String {
             Severity::Unknown => "unrated",
             other => other.as_str(),
         };
-        (count > 0).then(|| format!("{count} {name}"))
+        (count > 0).then(|| format(severity, format!("{count} {name}")))
     })
     .collect::<Vec<_>>()
     .join(", ")
@@ -119,9 +130,9 @@ fn in_section(report: &Report, section: Section) -> Vec<&ComponentReport> {
 }
 
 /// Number of vulnerabilities by severity, over all components.
-fn total_severities(report: &Report) -> String {
+fn total_severities(report: &Report, count: fn(&[Severity]) -> String) -> String {
     let all = report.components.iter().flat_map(|c| &c.vulnerabilities);
-    count_severities(&all.map(|v| v.severity).collect::<Vec<_>>())
+    count(&all.map(|v| v.severity).collect::<Vec<_>>())
 }
 
 fn link(url: &str) -> String {
@@ -172,7 +183,7 @@ pub fn terminal(report: &Report, all: bool) -> String {
                 continue;
             }
             let (style, detail) = match section {
-                Section::Security => (RED, total_severities(report)),
+                Section::Security => (RED, total_severities(report, paint_severities)),
                 Section::EndOfLife | Section::Unclear => (YELLOW.bold(), String::new()),
                 Section::Upgrade => (CYAN.bold(), String::new()),
                 Section::Quiet => (GREEN.bold(), String::new()),
@@ -215,13 +226,14 @@ fn terminal_heading(out: &mut String, title: &str, count: usize, style: Style, d
     } else {
         format!(" {detail}")
     };
-    let used = title.chars().count() + detail.chars().count() + 1;
+    let visible = anstream::adapter::strip_str(&detail).to_string();
+    let used = title.chars().count() + visible.chars().count() + 1;
     let _ = writeln!(
         out,
         "{} {}{}\n",
         paint(style, title),
         paint(DIM, "━".repeat(WIDTH.saturating_sub(used).max(3))),
-        paint(style, detail)
+        detail
     );
 }
 
@@ -415,7 +427,7 @@ fn terminal_changes(out: &mut String, report: &Report, all: bool) {
 }
 
 /// `2 critical, 1 high in mongodb and ws`
-fn gains(action: &Action) -> String {
+fn gains(action: &Action, count: fn(&[Severity]) -> String) -> String {
     if action.fixes.is_empty() {
         return String::new();
     }
@@ -437,7 +449,7 @@ fn gains(action: &Action) -> String {
     } else {
         "fixes"
     };
-    format!("{verb} {}{of}", count_severities(&severities))
+    format!("{verb} {}{of}", count(&severities))
 }
 
 /// The versions that change, if the title does not say it.
@@ -486,9 +498,9 @@ fn terminal_actions(out: &mut String, report: &Report, all: bool) {
         let mut line = |text: String| {
             let _ = writeln!(out, "     {text}");
         };
-        let gains = gains(action);
+        let gains = gains(action, paint_severities);
         if !gains.is_empty() {
-            line(paint(style, gains));
+            line(gains);
         }
         let changes = change_list(action);
         if !changes.is_empty() {
@@ -599,7 +611,7 @@ fn markdown_actions(out: &mut String, report: &Report) {
         if action.known_exploited {
             item("Known to be exploited");
         }
-        let gains = gains(action);
+        let gains = gains(action, count_severities);
         if !gains.is_empty() {
             item(&gains);
         }
@@ -816,7 +828,8 @@ fn terminal_component(out: &mut String, report: &ComponentReport, all: bool, sho
         ("✓", GREEN)
     };
     let counts = if !report.vulnerabilities.is_empty() {
-        paint(style, severity_counts(report))
+        let severities = report.vulnerabilities.iter().map(|v| v.severity);
+        paint_severities(&severities.collect::<Vec<_>>())
     } else if report.errors.is_empty() {
         paint(GREEN, "no known vulnerabilities")
     } else {
@@ -1009,7 +1022,7 @@ pub fn markdown(report: &Report) -> String {
         summary(report),
         report.generated_at.format("%Y-%m-%d %H:%M UTC")
     );
-    let severities = total_severities(report);
+    let severities = total_severities(report, count_severities);
     if !severities.is_empty() {
         let _ = writeln!(out, "\n**Vulnerabilities:** {severities}.");
     }

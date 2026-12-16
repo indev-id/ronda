@@ -11,23 +11,9 @@ Point it at a project. It reads your lock files, Dockerfiles and Compose files, 
 everything up in public vulnerability databases, and hands you a short to-do list
 instead of a wall of CVEs:
 
-```text
-$ ronda check .
-
-━━ Do this next (3) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-  1. Upgrade postgres 16.2 → 16.16  minor
-     fixes 36 high, 14 medium, 4 low
-     in compose.yaml
-
-  2. Upgrade axios 1.6.0 → 1.20.0  minor
-     fixes 13 high, 17 medium, 1 low
-     $ npm install axios@1.20.0
-
-  3. Upgrade express 4.18.2 → 4.22.3  minor
-     fixes 4 high, 4 medium, 6 low in body-parser, path-to-regexp, qs and 3 more
-     $ npm install express@4.22.3
-```
+<p align="center">
+  <img src="assets/terminal.png" alt="Terminal: ronda check . lists three steps. 1. Upgrade postgres 16.2 to 16.16, fixes 36 high, 14 medium, 4 low. 2. Upgrade axios 1.6.0 to 1.20.0, fixes 13 high, 17 medium, 1 low, with the command npm install axios@1.20.0. 3. Upgrade express 4.18.2 to 4.22.3, fixes 4 high, 4 medium, 6 low, with the command npm install express@4.22.3." width="768">
+</p>
 
 Three steps, 99 fewer things to worry about. Then go get a coffee.
 

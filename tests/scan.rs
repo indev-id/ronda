@@ -831,6 +831,7 @@ async fn advises_the_smallest_step_that_works() {
         "{text}"
     );
     let markdown = render::markdown(&report);
+    assert!(!markdown.contains('\u{1b}'), "{markdown}");
     assert!(
         markdown.contains("```bash\nnpm update deep\n```"),
         "{markdown}"
