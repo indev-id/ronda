@@ -30,12 +30,19 @@ jobs:
         shell: bash
         run: |
           printf 'version: 1\nstack: [{package: npm:ip, version: "2.0.1"}]\nnotifications: [{type: desktop}]\n' > desktop.yaml
-          cargo run --locked -- --config desktop.yaml test-notify
+          cargo run --locked -- --config desktop.yaml autostart
+          cargo run --locked -- --config desktop.yaml autostart --off
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
           cargo run --locked -- --config desktop.yaml scan --notify
           cargo run --locked -- --config desktop.yaml scan --notify 2>&1 | grep 'Nothing new to send'
           test -s .ronda/report.md
-          cargo run --locked -- --config desktop.yaml autostart
-          cargo run --locked -- --config desktop.yaml autostart --off
+      # Nobody is there to allow it, and Ronda has to say so instead of "sent".
+      - if: runner.os == 'macOS'
+        run: |
+          cargo run --locked -- --config desktop.yaml test-notify 2>&1 | tee result || true
+          grep -E 'desktop: sent|allow Ronda in System Settings' result
 
   installer:
     runs-on: ubuntu-latest

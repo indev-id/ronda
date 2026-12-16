@@ -96,6 +96,11 @@ ronda watch
 Or let it start when you log in, with `ronda autostart`. It won't nag: at most one
 desktop notification a day, unless something critical comes up.
 
+> [!IMPORTANT]
+> **On a Mac**, run `ronda test-notify` once and choose **Allow** when macOS asks about
+> notifications from Ronda. Missed it? Turn it on in **System Settings → Notifications →
+> Ronda**.
+
 **Tip:** set `GITHUB_TOKEN` to a [token without permissions](https://github.com/settings/personal-access-tokens/new).
 It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
 

@@ -121,7 +121,7 @@ sent a notification.
 
 | System | Good to know |
 | --- | --- |
-| macOS | Allow notifications from Ronda when macOS asks. Ronda puts a small app into `~/Library/Application Support/Ronda` |
+| macOS | Run `ronda test-notify desktop` and choose **Allow** when macOS asks; until then nothing is shown, and Ronda says so. You can change it in System Settings → Notifications → Ronda. Ronda puts a small app into `~/Library/Application Support/Ronda` |
 | Linux | Needs `notify-send` 0.8 or newer for the click. Older versions show the path of the report |
 | Windows | Windows 10 or newer |
 

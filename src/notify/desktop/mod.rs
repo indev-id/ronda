@@ -19,7 +19,7 @@ use crate::model::truncate;
 const MAX_LINE: usize = 90;
 const PATIENCE: Duration = Duration::from_secs(20);
 
-const MAC_APP: &str = include_str!("ronda.applescript");
+const MAC_APP: &str = include_str!("ronda.js");
 const WINDOWS_TOAST: &str = include_str!("toast.ps1");
 const LINUX_NOTIFY: &str = include_str!("notify.sh");
 
@@ -78,15 +78,19 @@ async fn macos(text: &str, report: &Path) -> Result<()> {
     let home = std::env::var_os("HOME").context("HOME is not set")?;
     let folder = PathBuf::from(home).join("Library/Application Support/Ronda");
     let app = folder.join("Ronda.app");
-    let source = folder.join("Ronda.applescript");
+    let source = folder.join("Ronda.js");
     // macOS asks for permission again if the app changes, so it is kept.
     if !app.exists() || std::fs::read_to_string(&source).ok().as_deref() != Some(MAC_APP) {
         std::fs::create_dir_all(&folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let _ = std::fs::remove_dir_all(&app);
-        let draft = folder.join("draft.applescript");
+        let draft = folder.join("draft.js");
         std::fs::write(&draft, MAC_APP)?;
-        run(Command::new("osacompile").arg("-o").arg(&app).arg(&draft)).await?;
+        run(Command::new("osacompile")
+            .args(["-l", "JavaScript", "-o"])
+            .arg(&app)
+            .arg(&draft))
+        .await?;
         let info = app.join("Contents/Info.plist");
         for (key, kind, value) in [
             ("CFBundleIdentifier", "-string", "id.indev.ronda"),
@@ -102,16 +106,26 @@ async fn macos(text: &str, report: &Path) -> Result<()> {
     }
     std::fs::write(folder.join("report"), report.to_string_lossy().as_bytes())?;
     let message = folder.join("message");
+    let result = folder.join("result");
+    let _ = std::fs::remove_file(&result);
     std::fs::write(&message, text)?;
     run(Command::new("open").arg("-g").arg(&app)).await?;
-    for _ in 0..50 {
-        if !message.exists() {
-            return Ok(());
-        }
+    // The first time, macOS waits for the user's answer.
+    for _ in 0..325 {
         sleep(Duration::from_millis(200)).await;
+        let Ok(answer) = std::fs::read_to_string(&result) else {
+            continue;
+        };
+        return match answer.split_once(' ').unwrap_or((&answer, "")) {
+            ("ok", _) => Ok(()),
+            ("failed", reason) => bail!("macOS refused the notification: {reason}"),
+            _ => {
+                bail!("macOS does not allow it yet; allow Ronda in System Settings > Notifications")
+            }
+        };
     }
     let _ = std::fs::remove_file(&message);
-    bail!("{} did not show the notification", app.display())
+    bail!("{} did not answer", app.display())
 }
 
 async fn windows(text: &str, report: &Path) -> Result<()> {
