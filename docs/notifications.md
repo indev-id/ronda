@@ -86,7 +86,7 @@ notifications:
 
 ## Desktop
 
-A notification on your own computer. Click it to open the full report as Markdown.
+Optional, and off unless you add it: a notification on your own computer. Click it to open the full report as Markdown.
 
 ```yaml
 notifications:

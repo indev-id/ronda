@@ -84,7 +84,6 @@ settings:
   timezone: Asia/Jakarta
 
 notifications:
-  - type: desktop            # on your computer; click it to open the report
   - type: slack
     webhook_url: ${SLACK_WEBHOOK_URL}
 ```
@@ -93,13 +92,21 @@ notifications:
 ronda watch
 ```
 
-Or let it start when you log in, with `ronda autostart`. It won't nag: at most one
-desktop notification a day, unless something critical comes up.
+Or let it start when you log in, with `ronda autostart`.
 
-> [!IMPORTANT]
-> **On a Mac**, run `ronda test-notify` once and choose **Allow** when macOS asks about
-> notifications from Ronda. Missed it? Turn it on in **System Settings → Notifications →
-> Ronda**.
+<details>
+<summary><b>Optional:</b> notifications on your own computer</summary>
+
+<br>
+
+Don't want to set up a chat? Use `- type: desktop` as a channel, on macOS, Windows or
+Linux. Click the notification to open the full report. It won't nag: at most one a day,
+unless something critical comes up.
+
+If you happen to use it on a Mac, run `ronda test-notify` once and choose **Allow** when
+macOS asks. Missed it? It's in **System Settings → Notifications → Ronda**.
+
+</details>
 
 **Tip:** set `GITHUB_TOKEN` to a [token without permissions](https://github.com/settings/personal-access-tokens/new).
 It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
