@@ -11,7 +11,7 @@ at any time.
 
 ## Verify a download
 
-From the release after 0.1.0, every program and the image on GitHub's registry have a
+From 0.2.0 on, every program and the image on GitHub's registry have a
 signed proof that they were built by this repository. Check it with the
 [GitHub CLI](https://cli.github.com):
 

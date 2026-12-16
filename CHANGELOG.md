@@ -3,7 +3,7 @@
 Ronda is at 0.x: it works, but commands and configuration can still change between
 minor versions. Changes that need your attention are listed first.
 
-## Unreleased
+## 0.2.0
 
 - **Private packages stay private**: packages from your own registry are recognised and
   never looked up. Name others with `settings.private_packages`.
