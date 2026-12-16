@@ -31,7 +31,8 @@ software that no repository mentions.
 `ronda todo --all` lists the steps, `ronda scan --format json` has the same in
 `actions` and `changes`. Show the user the commands before running them, start with
 those that are not `major`, run the tests of the project, and finish with
-`ronda todo` to confirm what is fixed. Do not add overrides without asking.
+`ronda todo` to confirm what is fixed. For vulnerabilities under "No patch yet", read the
+advisory and suggest a workaround or a replacement; do not invent a fixed version. Do not add overrides without asking.
 
 ## Procedure
 

@@ -137,6 +137,12 @@ fn combine(mut a: Vulnerability, b: Vulnerability) -> Vulnerability {
             a.sources.push(source);
         }
     }
+    a.confirmed_by_maintainers |= b.confirmed_by_maintainers;
+    a.open_ended |= b.open_ended;
+    a.published = match (a.published, b.published) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    };
     a.ranges.extend(b.ranges);
     a
 }
@@ -211,6 +217,27 @@ pub fn first_safe(
         }
     }
     moved.then_some(version)
+}
+
+/// Believes the maintainers that there is no patch, unless something was released
+/// since: then the advisory may just not have been updated.
+pub fn confirm_open_ended(
+    current: &Version,
+    vulnerabilities: &mut [Vulnerability],
+    releases: &[Release],
+) {
+    if releases.is_empty() {
+        return;
+    }
+    for vulnerability in vulnerabilities.iter_mut().filter(|v| v.open_ended) {
+        let Some(advised) = vulnerability.published else {
+            continue;
+        };
+        let mut newer = releases.iter().filter(|r| r.version > *current);
+        if newer.all(|r| r.published.is_some_and(|released| released < advised)) {
+            vulnerability.confidence = Confidence::Confirmed;
+        }
+    }
 }
 
 /// Fills in `fixed_in` and lists upgrades from least to most disruptive.
@@ -380,6 +407,9 @@ mod tests {
             epss: None,
             url: String::new(),
             sources: vec!["osv"],
+            confirmed_by_maintainers: false,
+            published: None,
+            open_ended: false,
             ranges: parse_ranges(ranges).unwrap_or_default(),
         }
     }
@@ -389,6 +419,50 @@ mod tests {
             .into_iter()
             .map(|r| r.version.as_str().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn open_ended_advisories_count_until_something_is_released() {
+        let day = |d: u32| {
+            let date = NaiveDate::from_ymd_opt(2026, 1, d).unwrap();
+            Some(date.and_time(chrono::NaiveTime::MIN).and_utc())
+        };
+        let release = |version: &str, d| Release {
+            published: d,
+            ..Release::new(Version::parse(version).unwrap())
+        };
+        let current = Version::parse("1.0.0").unwrap();
+        let confidence = |releases: &[Release]| {
+            let mut found = [Vulnerability {
+                confidence: Confidence::Possible,
+                open_ended: true,
+                published: day(10),
+                ..vulnerability("GHSA-1", &[], ">= 0.1")
+            }];
+            confirm_open_ended(&current, &mut found, releases);
+            found[0].confidence
+        };
+        let own = release("1.0.0", None);
+        let before = release("1.1.0", day(5));
+        assert_eq!(
+            confidence(std::slice::from_ref(&own)),
+            Confidence::Confirmed
+        );
+        assert_eq!(
+            confidence(&[own.clone(), before.clone()]),
+            Confidence::Confirmed
+        );
+        let after = release("1.2.0", day(15));
+        assert_eq!(
+            confidence(&[own.clone(), before, after]),
+            Confidence::Possible
+        );
+        // Nothing is known about the date or the releases.
+        assert_eq!(
+            confidence(&[own, release("1.1.0", None)]),
+            Confidence::Possible
+        );
+        assert_eq!(confidence(&[]), Confidence::Possible);
     }
 
     #[test]

@@ -59,8 +59,12 @@ async fn npm(http: &Http, endpoints: &Endpoints, name: &str) -> Result<Vec<Relea
     Ok(packument
         .versions
         .into_iter()
-        .filter(|(_, info)| !is_deprecated(info.deprecated.as_ref()))
-        .filter_map(|(v, _)| release(&v, format!("https://www.npmjs.com/package/{name}/v/{v}")))
+        .filter_map(|(v, info)| {
+            Some(Release {
+                withdrawn: is_deprecated(info.deprecated.as_ref()),
+                ..release(&v, format!("https://www.npmjs.com/package/{name}/v/{v}"))?
+            })
+        })
         .collect())
 }
 

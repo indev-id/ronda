@@ -24,6 +24,9 @@ pub struct Event {
     pub detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Only for channels that were told about this finding without a patch.
+    #[serde(skip)]
+    pub follows: Option<String>,
 }
 
 /// Every finding in the report, most urgent first within a component.
@@ -43,6 +46,7 @@ pub fn from_report(report: &Report) -> Vec<Event> {
             ),
             detail: problem.clone(),
             url: None,
+            follows: None,
         })
     });
     components.chain(repositories).collect()
@@ -59,6 +63,7 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
         title: String::new(),
         detail: String::new(),
         url: None,
+        follows: None,
     };
     let mut events = Vec::new();
     let roots = report.roots();
@@ -86,13 +91,39 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
             ..event(EventKind::SecurityUpdate, &update.version.to_string())
         });
     }
-    for vulnerability in &report.vulnerabilities {
+    let (unpatched, others): (Vec<_>, Vec<_>) = report
+        .vulnerabilities
+        .iter()
+        .partition(|vulnerability| vulnerability.is_unpatched());
+    for vulnerability in unpatched.into_iter().chain(others) {
         // Evidence of exploitation is news even when the vulnerability is not.
         let key = if vulnerability.known_exploited {
             format!("{}|exploited", vulnerability.id)
         } else {
             vulnerability.id.clone()
         };
+        // Same identity with and without a patch, so the patch alone repeats nothing.
+        let told = event(EventKind::Vulnerability, &key).fingerprint;
+        if let Some(version) = &vulnerability.fixed_in {
+            let release = report
+                .security_updates
+                .iter()
+                .find(|u| u.published && u.fixes.contains(&vulnerability.id));
+            let version = release.map_or(version, |u| &u.version);
+            events.push(Event {
+                severity: Some(vulnerability.severity),
+                title: format!(
+                    "Patch released for {}: upgrade to {version}",
+                    vulnerability.id
+                ),
+                detail: vulnerability.summary.clone(),
+                url: release
+                    .and_then(|u| u.url.clone())
+                    .or_else(|| Some(vulnerability.url.clone())),
+                follows: Some(told.clone()),
+                ..event(EventKind::SecurityUpdate, &format!("{key}|patched"))
+            });
+        }
         events.push(Event {
             severity: Some(vulnerability.severity),
             title: if vulnerability.summary.is_empty() {
@@ -102,7 +133,15 @@ fn from_component(report: &ComponentReport) -> Vec<Event> {
             },
             detail: vulnerability_detail(vulnerability),
             url: Some(vulnerability.url.clone()),
-            ..event(EventKind::Vulnerability, &key)
+            fingerprint: told,
+            ..event(
+                if vulnerability.is_unpatched() {
+                    EventKind::Unpatched
+                } else {
+                    EventKind::Vulnerability
+                },
+                &key,
+            )
         });
     }
     if let Some(eol) = &report.eol
@@ -173,8 +212,12 @@ pub fn vulnerability_detail(vulnerability: &Vulnerability) -> String {
     }
     parts.push(match &vulnerability.fixed_in {
         Some(version) => format!("fixed in {version}"),
+        None if vulnerability.is_unpatched() => "no patch yet".to_owned(),
         None => "no known fix".to_owned(),
     });
+    if vulnerability.is_unpatched() && vulnerability.confirmed_by_maintainers {
+        parts.push("confirmed by the maintainers".to_owned());
+    }
     if vulnerability.confidence == Confidence::Possible {
         parts.push("unconfirmed, check the advisory".to_owned());
     }
@@ -187,7 +230,7 @@ pub fn plural(count: usize, one: &str, many: &str) -> String {
 
 fn kind_key(kind: EventKind) -> &'static str {
     match kind {
-        EventKind::Vulnerability => "vulnerability",
+        EventKind::Vulnerability | EventKind::Unpatched => "vulnerability",
         EventKind::SecurityUpdate => "security_update",
         EventKind::Major | EventKind::Minor | EventKind::Patch => "update",
         EventKind::Eol => "eol",
@@ -202,12 +245,17 @@ impl Event {
     }
 
     pub fn wanted_by(&self, options: &ChannelOptions<'_>) -> bool {
-        options
-            .events
-            .is_none_or(|kinds| kinds.contains(&self.kind))
-            && options
-                .components
-                .is_none_or(|names| names.contains(&self.component) || names.contains(&self.key()))
+        options.events.is_none_or(|kinds| {
+            let related: &[EventKind] = match self.kind {
+                EventKind::Unpatched => &[EventKind::Vulnerability],
+                // The good news goes wherever the bad news went.
+                _ if self.follows.is_some() => &[EventKind::Vulnerability, EventKind::Unpatched],
+                _ => &[],
+            };
+            kinds.contains(&self.kind) || related.iter().any(|kind| kinds.contains(kind))
+        }) && options
+            .components
+            .is_none_or(|names| names.contains(&self.component) || names.contains(&self.key()))
             && options.projects.is_none_or(|projects| {
                 self.project
                     .as_ref()
@@ -234,7 +282,31 @@ pub mod tests {
             title: title.into(),
             detail: String::new(),
             url: Some("https://example.com/a".into()),
+            follows: None,
         }
+    }
+
+    #[test]
+    fn unpatched_is_a_vulnerability_for_filters() {
+        let options = |events| ChannelOptions {
+            name: "c",
+            enabled: true,
+            min_severity: Severity::Low,
+            events: Some(events),
+            components: None,
+            projects: None,
+        };
+        let unpatched = sample("redis", EventKind::Unpatched, "x");
+        assert!(unpatched.wanted_by(&options(&[EventKind::Vulnerability])));
+        assert!(unpatched.wanted_by(&options(&[EventKind::Unpatched])));
+        assert!(!unpatched.wanted_by(&options(&[EventKind::SecurityUpdate])));
+        let vulnerability = sample("redis", EventKind::Vulnerability, "x");
+        assert!(!vulnerability.wanted_by(&options(&[EventKind::Unpatched])));
+        let mut patch = sample("redis", EventKind::SecurityUpdate, "y");
+        assert!(!patch.wanted_by(&options(&[EventKind::Unpatched])));
+        patch.follows = Some(unpatched.fingerprint);
+        assert!(patch.wanted_by(&options(&[EventKind::Unpatched])));
+        assert!(!patch.wanted_by(&options(&[EventKind::Eol])));
     }
 
     #[test]

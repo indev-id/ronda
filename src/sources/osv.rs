@@ -1,5 +1,6 @@
 //! OSV.dev: vulnerabilities for registry packages and git repositories.
 
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -30,6 +31,9 @@ struct Record {
     summary: Option<String>,
     details: Option<String>,
     withdrawn: Option<String>,
+    published: Option<DateTime<Utc>>,
+    #[serde(default)]
+    references: Vec<Reference>,
     #[serde(default)]
     aliases: Vec<String>,
     #[serde(default)]
@@ -38,6 +42,11 @@ struct Record {
     affected: Vec<Affected>,
     #[serde(default)]
     database_specific: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct Reference {
+    url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -275,6 +284,11 @@ fn convert(record: Record, target: Target<'_>, version: &Version) -> Vulnerabili
             Some(line.trim_start_matches(['#', ' ']).to_owned())
         })
         .unwrap_or_default();
+    // Only the maintainers of a repository can publish an advisory in it.
+    let confirmed_by_maintainers = record.references.iter().any(|reference| {
+        reference.url.starts_with("https://github.com/")
+            && reference.url.contains("/security/advisories/GHSA-")
+    });
     Vulnerability {
         url: format!("https://osv.dev/vulnerability/{}", record.id),
         id: record.id,
@@ -291,6 +305,9 @@ fn convert(record: Record, target: Target<'_>, version: &Version) -> Vulnerabili
         known_exploited: false,
         epss: None,
         sources: vec!["osv"],
+        confirmed_by_maintainers,
+        published: record.published,
+        open_ended: false,
         ranges: affected_ranges,
     }
 }

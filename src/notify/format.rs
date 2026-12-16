@@ -64,6 +64,7 @@ impl Markup {
 fn icon(event: &Event) -> &'static str {
     match (event.kind, event.severity) {
         (EventKind::SecurityUpdate, _) => "🛡️",
+        (EventKind::Unpatched, _) => "🚨",
         (EventKind::Vulnerability, Some(Severity::Critical)) => "🔴",
         (EventKind::Vulnerability, Some(Severity::High)) => "🟠",
         (EventKind::Vulnerability, Some(Severity::Medium)) => "🟡",
@@ -83,6 +84,12 @@ fn line(event: &Event, markup: Markup) -> String {
     let severity = match (event.kind, event.severity) {
         (EventKind::Vulnerability, Some(severity)) => {
             format!("{} ", markup.bold(&severity.as_str().to_uppercase()))
+        }
+        (EventKind::Unpatched, severity) => {
+            let severity = severity.filter(|s| *s != Severity::Unknown);
+            let rating = severity.map(|s| format!("{}, ", s.as_str().to_uppercase()));
+            let label = format!("{}NO PATCH YET", rating.unwrap_or_default());
+            format!("{} ", markup.bold(&label))
         }
         _ => String::new(),
     };

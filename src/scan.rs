@@ -231,7 +231,11 @@ impl Scanner {
         }
 
         let current = &component.version;
-        let releases = releases.value;
+        let mut releases = releases.value;
+        let withdrawn = releases
+            .iter()
+            .any(|r| r.withdrawn && r.version == *current);
+        releases.retain(|r| !r.withdrawn);
         let (latest, updates) = analysis::updates(
             current,
             &releases,
@@ -244,11 +248,14 @@ impl Scanner {
             today,
         );
         found.retain(|v| v.severity.passes(component.min_severity));
+        analysis::confirm_open_ended(current, &mut found, &releases);
         let security_updates = analysis::resolve_fixes(current, &mut found, &releases);
 
         let mut notes = vulnerabilities.notes;
         // Lock files have no typos; such versions are deprecated or withdrawn.
-        if component.repository.is_none()
+        if withdrawn && component.repository.is_none() {
+            notes.push(format!("version {current} is deprecated by its publisher"));
+        } else if component.repository.is_none()
             && !releases.is_empty()
             && !releases.iter().any(|r| r.version == *current)
         {

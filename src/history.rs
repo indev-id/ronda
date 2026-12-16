@@ -329,6 +329,9 @@ mod tests {
             epss: None,
             url: String::new(),
             sources: Vec::new(),
+            confirmed_by_maintainers: false,
+            published: None,
+            open_ended: false,
             ranges: Vec::new(),
         };
         let project = Some("app".to_owned());

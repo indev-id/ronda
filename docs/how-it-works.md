@@ -54,6 +54,21 @@ package in.
 The advice is calculated, not tried. Run your tests, then scan again: a new version
 can bring new packages with their own issues.
 
+## No patch yet
+
+A vulnerability is listed here if it certainly affects the version in use and no source
+names a version that fixes it. "Confirmed by the maintainers" means that the project
+published an advisory in its own GitHub repository.
+
+Some of those advisories say neither which version was the last one affected nor which
+one is patched. Ronda believes them as long as nothing newer has been released since.
+Otherwise the advisory may just be out of date, and the vulnerability is marked as
+unconfirmed instead. Malicious packages are not listed: remove them, do not wait for a
+patch.
+
+Databases can be slow to add the fixed version, so look at the advisory before you
+decide on something drastic.
+
 ## What changed
 
 Every scan remembers the vulnerabilities it found. `ronda scan`, `ronda todo`,

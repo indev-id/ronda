@@ -4,18 +4,36 @@
 
 # Ronda
 
-Hey, developer. Quick question: which of your dependencies has a security hole right
-now? If the honest answer is "let me get back to you", Ronda is for you.
+**AI writes your code faster than ever. It helps people break into it faster, too.**
 
-Point it at a project. It reads your lock files, Dockerfiles and Compose files, looks
-everything up in public vulnerability databases, and hands you a short to-do list
-instead of a wall of CVEs:
+Hey, developer. This isn't a movie plot any more. In 2025 a state-sponsored group
+pointed an AI agent at about thirty organizations and let it do
+[80 to 90% of the work](https://www.anthropic.com/news/disrupting-AI-espionage),
+including writing the exploits. And the median time from "vulnerability published" to
+"on the official list of exploited ones"
+[fell from 8.5 days to 5](https://www.infosecurity-magazine.com/news/exploitation-accelerates-in-2025/).
+
+So "we'll update dependencies next quarter" is not much of a plan. You want to know
+early: which hole, how bad, and which upgrade closes it. That's all Ronda does.
 
 <p align="center">
-  <img src="assets/terminal.png" alt="Terminal: ronda check . lists three steps. 1. Upgrade postgres 16.2 to 16.16, fixes 36 high, 14 medium, 4 low. 2. Upgrade axios 1.6.0 to 1.20.0, fixes 13 high, 17 medium, 1 low, with the command npm install axios@1.20.0. 3. Upgrade express 4.18.2 to 4.22.3, fixes 4 high, 4 medium, 6 low, with the command npm install express@4.22.3." width="768">
+  <img src="assets/terminal.png" alt="Terminal: ronda check npm:next@14.2.0 npm:ip@2.0.1. Do this next: upgrade next 14.2.0 to 15.5.29, a major upgrade that fixes 4 critical, 13 high, 17 medium and 4 low vulnerabilities. No patch yet: ip 2.0.1, CVE-2024-29415, high, CVSS 8.1. Security issues: CVE-2025-29927, critical, authorization bypass in Next.js middleware, CVSS 9.1, EPSS 99%, and CVE-2026-75604, critical, unauthenticated remote code execution on windows-hosted servers." width="768">
 </p>
 
-Three steps, 99 fewer things to worry about. Then go get a coffee.
+<p align="center"><sub>A real scan, shortened to fit.</sub></p>
+
+Ronda reads your lock files, Dockerfiles and Compose files, looks everything up in
+public vulnerability databases, and tells you:
+
+- **Which CVEs hit you**, worst first, and whether attackers already use them.
+- **The upgrade that fixes them**, even when it is a major one, and any smaller step
+  you can take today.
+- **What has no patch yet.** You get an alert right away, and another one the moment
+  the patch is out.
+- **Who pulled it in**, when the bad package came through another one.
+- **What's coming**: new major and minor versions, and end-of-life dates.
+
+Every finding has a link, so you can check it yourself instead of taking our word.
 
 In Indonesia, *ronda* is the neighbourhood night watch: people take turns walking the
 block so everybody else can sleep. Same job here, just with more lock files.
@@ -109,7 +127,9 @@ ronda test-notify
 ronda watch
 ```
 
-You hear about each finding once per channel. Not every morning, forever. Slack,
+You hear about each finding once per channel. Not every morning, forever. Want the
+unpatched ones to wake somebody up? Give them their own channel with
+`events: [unpatched]`. Slack,
 Teams, Discord, Telegram, email, Mattermost, Google Chat and plain webhooks all work;
 see [Notifications](docs/notifications.md). To run it on a server, see
 [Deployment](docs/deployment.md).
@@ -126,15 +146,29 @@ permission off, and set it:
 export GITHUB_TOKEN=your-token
 ```
 
-## What it tells you
+## "Isn't that just Dependabot?"
 
-- **Security issues**, worst first, and whether attackers already use them.
-- **The fix**: the smallest upgrade that gets you out of trouble.
-- **Who to blame**: if the bad package came in through another one, Ronda says which.
-- **New versions**, major and minor.
-- **End of life**: what stops getting fixes, and when.
+Fair question. Dependabot is good, and if your code is on GitHub you should turn it
+on. It does one thing Ronda doesn't: it opens the pull request for you. Here is where
+they differ:
 
-Every finding has a link, so you can check it yourself instead of taking our word.
+| | Dependabot | Ronda |
+| --- | --- | --- |
+| Fixing | Opens a pull request | Gives you the command, you run it |
+| Where your code lives | Part of GitHub | Any git address or a plain folder |
+| Software outside your repositories | No | Yes: databases, proxies, anything you list |
+| Docker images | Suggests newer tags | Newer tags, plus CVEs of the product inside |
+| Where CVEs come from | Advisories reviewed by GitHub | OSV, the projects' own advisories, NVD and CISA's list of exploited ones |
+| No patch yet | No pull request, there is nothing to upgrade to | Its own alert, and another when the patch is out |
+| End of life | Not in its documentation | Yes, with dates |
+| Where you hear about it | GitHub, email, command line | Slack, Teams, Discord, Telegram, email, webhooks and more |
+| What you get | An alert per vulnerability | One short list: this upgrade fixes these 38 |
+
+Our honest advice: use both. Let Dependabot open the small pull requests, and let
+Ronda tell you what's on fire across everything you run.
+
+<sub>Based on [GitHub's documentation](https://docs.github.com/en/code-security/dependabot)
+in December 2026. Something changed? [Tell us](https://github.com/indev-id/ronda/issues).</sub>
 
 ## What it can read
 

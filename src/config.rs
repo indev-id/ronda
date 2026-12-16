@@ -290,6 +290,8 @@ impl Ignore {
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     Vulnerability,
+    /// A vulnerability without a patch, and later the patch. Part of `vulnerability`.
+    Unpatched,
     SecurityUpdate,
     Major,
     Minor,

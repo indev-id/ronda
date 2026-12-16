@@ -57,6 +57,7 @@ pub struct Advisory {
     summary: Option<String>,
     severity: Option<String>,
     withdrawn_at: Option<String>,
+    published_at: Option<DateTime<Utc>>,
     cvss: Option<Cvss>,
     cvss_severities: Option<CvssSeverities>,
     #[serde(default)]
@@ -133,6 +134,7 @@ fn evaluate(advisory: Advisory, repo: &Repo, version: &Version) -> Option<Vulner
     }
     let mut ranges = Vec::new();
     let mut ambiguous = false;
+    let mut open_ended = false;
     let affected = advisory.vulnerabilities.unwrap_or_default();
     ambiguous |= affected.is_empty();
     for entry in &affected {
@@ -154,7 +156,8 @@ fn evaluate(advisory: Advisory, repo: &Repo, version: &Version) -> Option<Vulner
             if range.contains(version) {
                 // Open-ended ranges are often left over from before the fix was
                 // released, and monorepos number their packages independently.
-                ambiguous |= range.upper.is_none() || other_package;
+                open_ended |= range.upper.is_none() && patched.is_empty();
+                ambiguous |= (range.upper.is_none() && !patched.is_empty()) || other_package;
                 ranges.push(range);
             }
         }
@@ -178,7 +181,8 @@ fn evaluate(advisory: Advisory, repo: &Repo, version: &Version) -> Option<Vulner
         .filter(|s| *s != Severity::Unknown)
         .or(score.map(Severity::from_score))
         .unwrap_or_default();
-    let certain = ranges.iter().any(|r: &VersionRange| r.upper.is_some()) && !ambiguous;
+    let bounded = ranges.iter().any(|r: &VersionRange| r.upper.is_some());
+    let certain = bounded && !ambiguous && !open_ended;
     Some(Vulnerability {
         id: advisory.ghsa_id,
         aliases: advisory.cve_id.into_iter().collect(),
@@ -195,6 +199,9 @@ fn evaluate(advisory: Advisory, repo: &Repo, version: &Version) -> Option<Vulner
         epss: None,
         url: advisory.html_url,
         sources: vec!["github"],
+        confirmed_by_maintainers: true,
+        published: advisory.published_at,
+        open_ended: open_ended && !ambiguous,
         ranges,
     })
 }

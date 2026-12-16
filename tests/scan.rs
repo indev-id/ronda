@@ -892,3 +892,79 @@ async fn admits_when_the_registry_cannot_tell() {
     assert!(notes.contains("If deep stays at 1.0.0"), "{notes}");
     assert!(notes.contains("root"), "{notes}");
 }
+
+/// What a channel hears about one package, first without and then with a patch.
+#[tokio::test]
+async fn unpatched_vulnerabilities_are_followed_up() {
+    let scan_with_fix = async |events: Value| {
+        let server = MockServer::start().await;
+        let versions = json!({"1.0.0": {"deprecated": "old"}, "1.0.1": {}});
+        get(&server, "/lib", json!({"versions": versions})).await;
+        let record = json!({"vulns": [{
+            "id": "GHSA-lib", "aliases": ["CVE-2026-1"], "summary": "Bad",
+            "published": "2026-01-01T00:00:00Z",
+            "references": [{"url": "https://github.com/a/lib/security/advisories/GHSA-lib"}],
+            "database_specific": {"severity": "CRITICAL"},
+            "affected": [{"package": {"ecosystem": "npm", "name": "lib"},
+                "ranges": [{"type": "SEMVER", "events": events}]}]
+        }]});
+        Mock::given(path("/v1/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(record))
+            .mount(&server)
+            .await;
+        scan(
+            &server,
+            "version: 1\nstack: [{package: npm:lib, version: '1.0.0'}]",
+        )
+        .await
+    };
+    let open = scan_with_fix(json!([{"introduced": "0"}])).await;
+    let fixed = scan_with_fix(json!([{"introduced": "0"}, {"fixed": "1.0.1"}])).await;
+
+    let text = anstream::adapter::strip_str(&render::todo(&open, false)).to_string();
+    assert!(text.contains("No patch yet (1)"), "{text}");
+    assert!(
+        text.contains("no patch yet, confirmed by the maintainers"),
+        "{text}"
+    );
+    assert!(render::markdown(&open).contains("## No patch yet (1)"));
+    assert!(!render::todo(&fixed, false).contains("No patch yet"));
+    // A deprecated version exists, so it is no typo.
+    assert!(open.components[0].notes[0].contains("deprecated"));
+
+    let server = MockServer::start().await;
+    Mock::given(path("/hook"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let yaml = format!(
+        "version: 1\nstack: [{{package: npm:lib, version: '1.0.0'}}]\nnotifications:\n  \
+         - {{type: webhook, url: {}/hook, events: [unpatched]}}",
+        server.uri()
+    );
+    let loaded = config::parse(&yaml, ronda::config::Scope::Full, &|_| None).unwrap();
+    let http = Http::new().unwrap();
+    let mut state = ronda::state::State::default();
+    let told = async |report: &Report, state: &mut ronda::state::State| {
+        let events = ronda::event::from_report(report);
+        let pending = ronda::notify::pending(report, &events, &loaded.channels, state, None);
+        let titles = pending
+            .iter()
+            .flat_map(|(_, digest)| &digest.findings)
+            .map(|event| event.title.clone())
+            .collect::<Vec<_>>();
+        ronda::notify::deliver(&http, report, &events, &loaded.channels, state, None).await;
+        titles
+    };
+    // Without the first alert, the patch is no news for this channel.
+    let mut other = ronda::state::State::default();
+    assert!(told(&fixed, &mut other).await.is_empty());
+
+    assert_eq!(told(&open, &mut state).await, ["CVE-2026-1: Bad"]);
+    assert!(told(&open, &mut state).await.is_empty());
+    assert_eq!(
+        told(&fixed, &mut state).await,
+        ["Patch released for CVE-2026-1: upgrade to 1.0.1"]
+    );
+    assert!(told(&fixed, &mut state).await.is_empty());
+}

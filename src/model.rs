@@ -101,6 +101,14 @@ pub struct Vulnerability {
     pub epss: Option<f64>,
     pub url: String,
     pub sources: Vec<&'static str>,
+    /// The project itself published an advisory about it.
+    pub confirmed_by_maintainers: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<DateTime<Utc>>,
+    /// The only doubt is that the advisory names neither a last affected version nor
+    /// a patch. That can be true, or left over from before the patch.
+    #[serde(skip)]
+    pub open_ended: bool,
     #[serde(skip)]
     pub ranges: Vec<VersionRange>,
 }
@@ -113,6 +121,14 @@ impl Vulnerability {
     pub fn cve(&self) -> Option<&str> {
         self.all_ids().find(|id| id.starts_with("CVE-"))
     }
+
+    /// It certainly affects the version in use, and no version fixes it. Malicious
+    /// packages do not count: they are removed, not patched.
+    pub fn is_unpatched(&self) -> bool {
+        self.confidence == Confidence::Confirmed
+            && self.fixed_in.is_none()
+            && !self.all_ids().any(|id| id.starts_with("MAL-"))
+    }
 }
 
 /// A published version of a component.
@@ -122,6 +138,8 @@ pub struct Release {
     pub url: Option<String>,
     pub published: Option<DateTime<Utc>>,
     pub prerelease: bool,
+    /// Deprecated or yanked: still in use somewhere, but nothing to upgrade to.
+    pub withdrawn: bool,
 }
 
 impl Release {
@@ -132,6 +150,7 @@ impl Release {
             url: None,
             published: None,
             prerelease,
+            withdrawn: false,
         }
     }
 }

@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::config::EventKind;
 use crate::event::Event;
 
 const FORMAT: u32 = 1;
@@ -25,6 +26,9 @@ pub struct State {
 struct Delivery {
     sent: DateTime<Utc>,
     seen: DateTime<Utc>,
+    /// There was no patch when the channel heard about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unpatched: bool,
 }
 
 impl Default for State {
@@ -72,10 +76,13 @@ impl State {
         now: DateTime<Utc>,
         remind_after_days: Option<u32>,
     ) -> bool {
-        let delivery = self
-            .channels
-            .get(channel)
-            .and_then(|sent| sent.get(&event.fingerprint));
+        let delivery = |fingerprint: &str| self.channels.get(channel)?.get(fingerprint);
+        if let Some(earlier) = &event.follows
+            && !delivery(earlier).is_some_and(|d| d.unpatched)
+        {
+            return false;
+        }
+        let delivery = delivery(&event.fingerprint);
         match (delivery, remind_after_days) {
             (None, _) => true,
             (Some(_), None) => false,
@@ -91,6 +98,7 @@ impl State {
                 Delivery {
                     sent: now,
                     seen: now,
+                    unpatched: event.kind == EventKind::Unpatched,
                 },
             );
         }
@@ -142,7 +150,6 @@ pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::config::EventKind;
     use crate::event::tests::sample;
 
     #[test]

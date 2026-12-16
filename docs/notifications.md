@@ -31,6 +31,7 @@ ronda test-notify slack
 | Event | Sent when |
 | --- | --- |
 | `vulnerability` | A vulnerability affects your version, or a known one is now being exploited |
+| `unpatched` | A vulnerability certainly affects your version and no version fixes it, and later, when the patch is released. Included in `vulnerability` |
 | `security_update` | A version that fixes known vulnerabilities is available |
 | `major`, `minor`, `patch` | A release of that level appeared. `settings.updates` applies first |
 | `eol` | End of life is near or has passed |
@@ -52,6 +53,23 @@ notifications:
     webhook_url: ${SLACK_PLATFORM_URL}
     events: [major, minor, eol, scan_error]
     components: [redis]
+```
+
+### Vulnerabilities without a patch
+
+These come first in every message and are never left out of a long one. The message
+says if the maintainers of the project have confirmed the problem. When a fixed version
+appears, every channel that heard about the problem hears about the patch.
+
+To send them to their own channel:
+
+```yaml
+notifications:
+  - type: slack
+    name: on-call
+    webhook_url: ${SLACK_ONCALL_URL}
+    min_severity: high
+    events: [unpatched]
 ```
 
 ## Slack

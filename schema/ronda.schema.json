@@ -779,6 +779,11 @@
           ]
         },
         {
+          "description": "A vulnerability without a patch, and later the patch. Part of `vulnerability`.",
+          "type": "string",
+          "const": "unpatched"
+        },
+        {
           "description": "A data source failed, so a component could not be checked completely.",
           "type": "string",
           "const": "scan_error"

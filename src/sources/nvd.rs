@@ -201,6 +201,9 @@ fn evaluate(cve: Cve, cpe: &str, version: &Version) -> Option<Vulnerability> {
         known_exploited: false,
         epss: None,
         sources: vec!["nvd"],
+        confirmed_by_maintainers: false,
+        published: None,
+        open_ended: false,
         ranges,
     })
 }

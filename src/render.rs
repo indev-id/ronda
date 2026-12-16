@@ -16,6 +16,9 @@ use crate::version::{Level, Version};
 
 const SHOWN_VULNERABILITIES: usize = 5;
 const SHOWN_ACTIONS: usize = 10;
+const SHOWN_UNPATCHED: usize = 5;
+const UNTIL_PATCHED: &str = "Until then: look for a workaround in the advisory, limit who can reach it, \
+     or replace the package.";
 const SHOWN_CHANGES: usize = 10;
 const SHOWN_CHAINS: usize = 3;
 const SHOWN_NOTES: usize = 4;
@@ -174,6 +177,7 @@ pub fn terminal(report: &Report, all: bool) -> String {
     let show_project = project_count(report) > 1;
     terminal_changes(&mut out, report, all);
     terminal_actions(&mut out, report, all);
+    terminal_unpatched(&mut out, report, all);
     if let ([component], []) = (&report.components[..], &report.repositories[..]) {
         terminal_component(&mut out, component, all, false);
     } else {
@@ -289,6 +293,7 @@ pub fn todo(report: &Report, all: bool) -> String {
     let mut out = String::new();
     terminal_changes(&mut out, report, all);
     terminal_actions(&mut out, report, all);
+    terminal_unpatched(&mut out, report, all);
     if report.actions.is_empty() {
         let text = if report
             .components
@@ -306,7 +311,7 @@ pub fn todo(report: &Report, all: bool) -> String {
         let _ = writeln!(
             out,
             "  {} {}\n",
-            paint(YELLOW, "No fix published yet:"),
+            paint(YELLOW, "No known fix, check the advisories:"),
             name_list(&unfixed, all)
         );
     }
@@ -321,11 +326,90 @@ pub fn todo(report: &Report, all: bool) -> String {
     out
 }
 
+/// Holes that are certain but have no patch, worst first.
+fn unpatched(report: &Report) -> Vec<(&ComponentReport, &Vulnerability)> {
+    let mut found = report
+        .components
+        .iter()
+        .flat_map(|c| c.vulnerabilities.iter().map(move |v| (c, v)))
+        .filter(|(_, v)| v.is_unpatched())
+        .collect::<Vec<_>>();
+    found.sort_by_key(|(_, v)| std::cmp::Reverse((v.known_exploited, v.severity)));
+    found
+}
+
+fn terminal_unpatched(out: &mut String, report: &Report, all: bool) {
+    let found = unpatched(report);
+    if found.is_empty() {
+        return;
+    }
+    terminal_heading(out, "No patch yet", found.len(), YELLOW.bold(), "");
+    let show_project = project_count(report) > 1;
+    let shown = if all { found.len() } else { SHOWN_UNPATCHED };
+    for (component, vulnerability) in found.iter().take(shown) {
+        let project = match &component.project {
+            Some(project) if show_project => paint(CYAN, format!("  [{project}]")),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "  {} {}{project}",
+            paint(severity_style(vulnerability.severity), "✗"),
+            paint(
+                BOLD,
+                with_version(&component.name, component.current.as_str())
+            ),
+        );
+        let roots = component.roots();
+        if !roots.is_empty() {
+            let _ = writeln!(
+                out,
+                "    {} {}",
+                paint(DIM, "pulled in by"),
+                name_list(&roots, all)
+            );
+        }
+        terminal_vulnerability(out, vulnerability);
+        out.push('\n');
+    }
+    if found.len() > shown {
+        let text = format!("… {} more, use --all to see them", found.len() - shown);
+        let _ = writeln!(out, "    {}\n", paint(DIM, text));
+    }
+    let _ = writeln!(out, "    {}\n", paint(DIM, UNTIL_PATCHED));
+}
+
+fn markdown_unpatched(out: &mut String, report: &Report) {
+    let found = unpatched(report);
+    if found.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "\n## No patch yet ({})\n", found.len());
+    let show_project = project_count(report) > 1;
+    for (component, vulnerability) in found {
+        let project = match &component.project {
+            Some(project) if show_project => format!(" ({})", cell(project)),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "- **{}** {}{project}: {} {} ({})",
+            vulnerability.severity.as_str(),
+            cell(&with_version(&component.name, component.current.as_str())),
+            markdown_link(&vulnerability.id, Some(&vulnerability.url)),
+            cell(&vulnerability.summary),
+            vulnerability_detail(vulnerability)
+        );
+    }
+    let _ = writeln!(out, "\n{UNTIL_PATCHED}");
+}
+
 fn without_fix(report: &Report) -> Vec<String> {
     report
         .components
         .iter()
         .filter(|c| !c.vulnerabilities.is_empty() && c.security_updates.is_empty())
+        .filter(|c| !c.vulnerabilities.iter().any(Vulnerability::is_unpatched))
         .map(|c| with_version(&c.name, c.current.as_str()))
         .collect()
 }
@@ -1028,6 +1112,7 @@ pub fn markdown(report: &Report) -> String {
     }
     markdown_changes(&mut out, report);
     markdown_actions(&mut out, report);
+    markdown_unpatched(&mut out, report);
     let show_project = project_count(report) > 1;
     for (section, title) in SECTIONS {
         let components = in_section(report, section);
