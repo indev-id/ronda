@@ -1,0 +1,17 @@
+services:
+  ronda:
+    build: .
+    image: ronda:latest
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./ronda.yaml:/etc/ronda/ronda.yaml:ro
+      - ronda-data:/data
+
+volumes:
+  ronda-data:

@@ -1,0 +1,87 @@
+# Built-in knowledge about popular projects, keyed by GitHub repository.
+#
+#   repo    GitHub repository (owner/name)
+#   docker  Docker image names that ship this project
+#   cpe     NVD identifier as vendor:product
+#   eol     Product slug on https://endoflife.date
+#   osv     OSV package that represents the repository (ecosystem:name)
+#
+# Users can override any of cpe, eol and osv per component in ronda.yaml.
+
+# --- Databases, caches and queues
+- { repo: redis/redis, docker: [redis], cpe: "redis:redis", eol: redis }
+- { repo: valkey-io/valkey, docker: [valkey/valkey], cpe: "lfprojects:valkey", eol: valkey }
+- { repo: postgres/postgres, docker: [postgres], cpe: "postgresql:postgresql", eol: postgresql }
+- { repo: mysql/mysql-server, docker: [mysql], cpe: "oracle:mysql", eol: mysql }
+- { repo: MariaDB/server, docker: [mariadb], cpe: "mariadb:mariadb", eol: mariadb }
+- { repo: mongodb/mongo, docker: [mongo], cpe: "mongodb:mongodb", eol: mongodb }
+- { repo: elastic/elasticsearch, docker: [elasticsearch], cpe: "elastic:elasticsearch", eol: elasticsearch }
+- { repo: elastic/kibana, docker: [kibana], cpe: "elastic:kibana", eol: kibana }
+- { repo: opensearch-project/OpenSearch, docker: [opensearchproject/opensearch], cpe: "amazon:opensearch", eol: opensearch }
+- { repo: ClickHouse/ClickHouse, docker: [clickhouse/clickhouse-server, clickhouse], cpe: "clickhouse:clickhouse", eol: clickhouse }
+- { repo: memcached/memcached, docker: [memcached], cpe: "memcached:memcached", eol: memcached }
+- { repo: apache/cassandra, docker: [cassandra], cpe: "apache:cassandra", eol: apache-cassandra }
+- { repo: apache/kafka, docker: [apache/kafka], cpe: "apache:kafka", eol: apache-kafka }
+- { repo: rabbitmq/rabbitmq-server, docker: [rabbitmq], cpe: "vmware:rabbitmq", eol: rabbitmq }
+- { repo: etcd-io/etcd, cpe: "etcd:etcd", eol: etcd }
+
+# --- Web servers and proxies
+- { repo: nginx/nginx, docker: [nginx], cpe: "f5:nginx", eol: nginx }
+- { repo: apache/httpd, docker: [httpd], cpe: "apache:http_server", eol: apache-http-server }
+- { repo: apache/tomcat, docker: [tomcat], cpe: "apache:tomcat", eol: tomcat }
+- { repo: haproxy/haproxy, docker: [haproxy], cpe: "haproxy:haproxy", eol: haproxy }
+- { repo: traefik/traefik, docker: [traefik], cpe: "traefik:traefik", eol: traefik }
+- { repo: caddyserver/caddy, docker: [caddy], cpe: "caddyserver:caddy", eol: caddy }
+- { repo: envoyproxy/envoy, docker: [envoyproxy/envoy], cpe: "envoyproxy:envoy", eol: envoy }
+- { repo: Kong/kong, docker: [kong], cpe: "konghq:kong_gateway", eol: kong-gateway }
+- { repo: varnishcache/varnish-cache, docker: [varnish], cpe: "varnish-software:varnish_cache", eol: varnish }
+
+- { repo: imgproxy/imgproxy, docker: [darthsim/imgproxy, ghcr.io/imgproxy/imgproxy] }
+- { repo: PostgREST/postgrest, docker: [postgrest/postgrest] }
+- { repo: supabase/auth, docker: [supabase/gotrue, supabase/auth] }
+
+# --- Languages and runtimes
+- { repo: nodejs/node, docker: [node], cpe: "nodejs:node.js", eol: nodejs }
+- { repo: python/cpython, docker: [python], cpe: "python:python", eol: python }
+- { repo: golang/go, docker: [golang], cpe: "golang:go", eol: go, osv: "go:stdlib" }
+- { repo: php/php-src, docker: [php], cpe: "php:php", eol: php }
+- { repo: ruby/ruby, docker: [ruby], cpe: "ruby-lang:ruby", eol: ruby }
+- { repo: rust-lang/rust, docker: [rust], cpe: "rust-lang:rust", eol: rust }
+- { repo: denoland/deno, docker: [denoland/deno], cpe: "deno:deno", eol: deno }
+- { repo: oven-sh/bun, docker: [oven/bun], eol: bun }
+
+# --- Infrastructure and operations
+- { repo: kubernetes/kubernetes, cpe: "kubernetes:kubernetes", eol: kubernetes }
+- { repo: containerd/containerd, cpe: "linuxfoundation:containerd", eol: containerd }
+- { repo: hashicorp/terraform, docker: [hashicorp/terraform], cpe: "hashicorp:terraform", eol: terraform }
+- { repo: hashicorp/vault, docker: [hashicorp/vault], cpe: "hashicorp:vault", eol: hashicorp-vault }
+- { repo: hashicorp/consul, docker: [hashicorp/consul], cpe: "hashicorp:consul", eol: consul }
+- { repo: grafana/grafana, docker: [grafana/grafana], cpe: "grafana:grafana", eol: grafana }
+- { repo: grafana/loki, docker: [grafana/loki], cpe: "grafana:loki", eol: grafana-loki }
+- { repo: prometheus/prometheus, docker: [prom/prometheus], cpe: "prometheus:prometheus", eol: prometheus }
+- { repo: jenkinsci/jenkins, docker: [jenkins/jenkins], cpe: "jenkins:jenkins", eol: jenkins }
+- { repo: keycloak/keycloak, docker: [keycloak/keycloak], cpe: "redhat:keycloak", eol: keycloak }
+- { repo: ansible/ansible, cpe: "redhat:ansible", eol: ansible-core, osv: "pypi:ansible-core" }
+- { repo: argoproj/argo-cd, cpe: "argoproj:argo_cd", eol: argo-cd }
+
+# --- Libraries and applications
+- { repo: openssl/openssl, cpe: "openssl:openssl", eol: openssl }
+- { repo: curl/curl, docker: [curlimages/curl], cpe: "haxx:curl" }
+- { repo: WordPress/WordPress, docker: [wordpress], cpe: "wordpress:wordpress", eol: wordpress }
+- { repo: nextcloud/server, docker: [nextcloud], cpe: "nextcloud:nextcloud_server", eol: nextcloud }
+
+# --- Frameworks, where the package registry has the most precise data
+- { repo: django/django, osv: "pypi:django", eol: django }
+- { repo: pallets/flask, osv: "pypi:flask" }
+- { repo: fastapi/fastapi, osv: "pypi:fastapi" }
+- { repo: vercel/next.js, osv: "npm:next", eol: nextjs }
+- { repo: facebook/react, osv: "npm:react", eol: react }
+- { repo: vuejs/core, osv: "npm:vue", eol: vue }
+- { repo: angular/angular, osv: "npm:@angular/core", eol: angular }
+- { repo: nestjs/nest, osv: "npm:@nestjs/core" }
+- { repo: expressjs/express, osv: "npm:express", eol: express }
+- { repo: laravel/framework, osv: "composer:laravel/framework", eol: laravel }
+- { repo: symfony/symfony, osv: "composer:symfony/symfony", eol: symfony }
+- { repo: rails/rails, osv: "gem:rails", eol: rails }
+- { repo: spring-projects/spring-boot, osv: "maven:org.springframework.boot:spring-boot", eol: spring-boot }
+- { repo: spring-projects/spring-framework, osv: "maven:org.springframework:spring-core", eol: spring-framework }

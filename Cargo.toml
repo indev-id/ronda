@@ -1,0 +1,59 @@
+[package]
+name = "ronda"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Watches the open-source software you run for new releases, security fixes, vulnerabilities and end-of-life dates."
+repository = "https://github.com/indev-id/ronda"
+publish = false
+readme = "README.md"
+keywords = ["security", "vulnerability", "monitoring", "releases", "devops"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+anstream = "1"
+anstyle = "1"
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+clap = { version = "4.6", features = ["derive", "env"] }
+croner = "5"
+cvss = "3"
+flate2 = "1"
+futures = "0.3"
+hex = "0.4"
+hmac = "0.12"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["charset", "gzip", "http2", "json", "query", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+schemars = { version = "1", features = ["chrono04"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[dev-dependencies]
+tempfile = "3"
+wiremock = "0.6"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,29 @@
+# Watches your own repositories. Every option is described in docs/configuration.md.
+# `ronda add FOLDER` and `ronda add URL` write these entries for you.
+version: 1
+
+settings:
+  schedule: "0 8 * * *"
+  timezone: Asia/Jakarta
+
+repositories:
+  # A folder, relative to this file.
+  - name: backend
+    path: ../backend
+
+  # A public repository.
+  - url: https://github.com/example/website
+
+  # A private one. Keep the token in an environment variable.
+  - url: https://gitlab.com/example/billing
+    branch: main
+    token: ${BILLING_TOKEN}
+
+# What the repositories do not mention.
+stack:
+  - repo: postgres/postgres
+    version: "16.2"
+
+notifications:
+  - type: slack
+    webhook_url: ${SLACK_WEBHOOK_URL}

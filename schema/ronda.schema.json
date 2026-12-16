@@ -1,0 +1,1124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ronda configuration",
+  "description": "Configuration for Ronda. Every string may reference environment variables as\n`${NAME}` or `${NAME:-default}`.",
+  "type": "object",
+  "properties": {
+    "notifications": {
+      "description": "Where new findings are sent. These channels get the findings of every\nproject unless they set `projects`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Channel"
+      }
+    },
+    "projects": {
+      "description": "Separate stacks, each with its own rules and channels.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProjectConfig"
+      }
+    },
+    "repositories": {
+      "description": "Your own repositories. Ronda reads their package manager files and watches\neverything they use. Each one is reported as a project.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RepositoryConfig"
+      }
+    },
+    "settings": {
+      "$ref": "#/$defs/Settings"
+    },
+    "stack": {
+      "description": "The software to watch. Use `projects` as well or instead to keep several\nstacks apart.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ComponentConfig"
+      }
+    },
+    "version": {
+      "description": "Configuration format version. Always `1`.",
+      "type": "integer",
+      "format": "uint32",
+      "maximum": 1,
+      "minimum": 1
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "$defs": {
+    "Channel": {
+      "oneOf": [
+        {
+          "description": "Slack incoming webhook.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "slack"
+            },
+            "webhook_url": {
+              "$ref": "#/$defs/Secret"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "webhook_url"
+          ]
+        },
+        {
+          "description": "Microsoft Teams webhook created with the Workflows app.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "teams"
+            },
+            "webhook_url": {
+              "$ref": "#/$defs/Secret"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "webhook_url"
+          ]
+        },
+        {
+          "description": "Discord channel webhook.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "discord"
+            },
+            "webhook_url": {
+              "$ref": "#/$defs/Secret"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "webhook_url"
+          ]
+        },
+        {
+          "description": "Telegram bot.",
+          "type": "object",
+          "properties": {
+            "bot_token": {
+              "description": "Token from @BotFather.",
+              "$ref": "#/$defs/Secret"
+            },
+            "chat_id": {
+              "description": "Chat, group or `@channel` to write to.",
+              "type": "string"
+            },
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "thread_id": {
+              "description": "Topic inside a forum group.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "telegram"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "bot_token",
+            "chat_id"
+          ]
+        },
+        {
+          "description": "Email through an SMTP server.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "encryption": {
+              "$ref": "#/$defs/Encryption"
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "from": {
+              "description": "Sender, e.g. `Ronda <ronda@example.com>`.",
+              "type": "string"
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "password": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Secret"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "smtp_host": {
+              "type": "string"
+            },
+            "smtp_port": {
+              "description": "Defaults to 465 for `tls`, 587 for `starttls` and 25 for `none`.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint16",
+              "default": null,
+              "maximum": 65535,
+              "minimum": 0
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "type": {
+              "type": "string",
+              "const": "email"
+            },
+            "username": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "smtp_host",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "description": "Mattermost incoming webhook.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "mattermost"
+            },
+            "webhook_url": {
+              "$ref": "#/$defs/Secret"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "webhook_url"
+          ]
+        },
+        {
+          "description": "Google Chat space webhook.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "google_chat"
+            },
+            "webhook_url": {
+              "$ref": "#/$defs/Secret"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "webhook_url"
+          ]
+        },
+        {
+          "description": "JSON POST to any HTTP endpoint.",
+          "type": "object",
+          "properties": {
+            "components": {
+              "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "enabled": {
+              "description": "Set to `false` to keep the channel configured but silent.",
+              "type": "boolean",
+              "default": true
+            },
+            "events": {
+              "description": "Only send these kinds of findings. Defaults to all of them.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/EventKind"
+              }
+            },
+            "headers": {
+              "description": "Extra request headers.",
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/Secret"
+              }
+            },
+            "min_severity": {
+              "description": "Only send vulnerabilities and security updates rated at least this.",
+              "$ref": "#/$defs/Severity",
+              "default": "unknown"
+            },
+            "name": {
+              "description": "Label used in logs and by `ronda test-notify`. Must be unique.\nDefaults to the channel type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projects": {
+              "description": "Only send findings of these projects. Defaults to all. Not\navailable for channels inside a project.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
+            },
+            "secret": {
+              "description": "Signs the body with HMAC-SHA256 in the `X-Ronda-Signature-256` header.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Secret"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "webhook"
+            },
+            "url": {
+              "$ref": "#/$defs/Secret"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "url"
+          ]
+        }
+      ]
+    },
+    "ComponentConfig": {
+      "description": "One piece of software in use. Set exactly one of `repo` and `package`.",
+      "type": "object",
+      "properties": {
+        "cpe": {
+          "description": "NVD product as `vendor:product`, or `false` to skip NVD.\nKnown for popular projects.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Override"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eol": {
+          "description": "endoflife.date product, or `false` to skip the check. Known for popular\nprojects.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Override"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ignore": {
+          "description": "Vulnerabilities that were reviewed and do not apply.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ignore"
+          }
+        },
+        "include_prereleases": {
+          "description": "Replaces `settings.include_prereleases` for this component.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Display name. Defaults to the repository or package name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "osv": {
+          "description": "OSV package that represents this component as `registry:name`, or `false`\nto skip OSV. Known for popular projects.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Override"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "package": {
+          "description": "Registry package as `registry:name`. Registries: npm, pypi, cargo, go,\nmaven, gem, composer, nuget, docker.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "description": "GitHub repository as `owner/name`, or the https:// URL of a repository on\nany other git host.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag_prefix": {
+          "description": "Only consider tags starting with this prefix, for repositories that\nrelease several projects. Detected automatically in most cases.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updates": {
+          "description": "Update levels to report for this component, replacing `settings.updates`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Level"
+          }
+        },
+        "version": {
+          "description": "The version in use. Quote it: YAML reads an unquoted 7.10 as 7.1.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version"
+      ]
+    },
+    "Encryption": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "starttls",
+            "tls"
+          ]
+        },
+        {
+          "description": "Plain text; only sensible for a relay on localhost.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "EventKind": {
+      "description": "What a notification can be about.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "vulnerability",
+            "security_update",
+            "major",
+            "minor",
+            "patch",
+            "eol"
+          ]
+        },
+        {
+          "description": "A data source failed, so a component could not be checked completely.",
+          "type": "string",
+          "const": "scan_error"
+        }
+      ]
+    },
+    "Ignore": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/IgnoreRule"
+        }
+      ]
+    },
+    "IgnoreRule": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "CVE, GHSA or other advisory identifier.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it does not apply.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "description": "Report it again from this date (YYYY-MM-DD).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ]
+    },
+    "Level": {
+      "description": "How far apart two versions are.",
+      "type": "string",
+      "enum": [
+        "patch",
+        "minor",
+        "major"
+      ]
+    },
+    "Override": {
+      "description": "A name, or `false` to turn the lookup off.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "ProjectConfig": {
+      "description": "A product, team, customer or environment with its own stack.",
+      "type": "object",
+      "properties": {
+        "include_prereleases": {
+          "description": "Replaces `settings.include_prereleases` for this project.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "min_severity": {
+          "description": "Replaces `settings.min_severity` for this project.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "Unique name, shown in reports and messages.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
+        },
+        "notifications": {
+          "description": "Channels that only get the findings of this project.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Channel"
+          }
+        },
+        "stack": {
+          "description": "The software this project uses. May be left out if a repository belongs to\nthe project.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComponentConfig"
+          }
+        },
+        "updates": {
+          "description": "Replaces `settings.updates` for this project.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Level"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Provider": {
+      "description": "Software that runs a git host.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "github",
+            "gitlab",
+            "bitbucket"
+          ]
+        },
+        {
+          "description": "Gitea and Forgejo.",
+          "type": "string",
+          "const": "gitea"
+        }
+      ]
+    },
+    "RepositoryConfig": {
+      "description": "A repository whose dependencies are detected at every scan. Set exactly one of\n`path` and `url`.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "Branch or tag to read. Defaults to the default branch. Only with `url`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dev_dependencies": {
+          "description": "Also check packages that are only used for development and tests.",
+          "type": "boolean",
+          "default": false
+        },
+        "exclude": {
+          "description": "Files and folders to leave out, relative to the repository.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignore": {
+          "description": "Vulnerabilities that were reviewed and do not apply.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ignore"
+          }
+        },
+        "name": {
+          "description": "Unique name, shown in reports and messages. Defaults to the name of the\nfolder or repository.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
+        },
+        "path": {
+          "description": "Folder on this machine, relative to this file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "description": "Add the findings to this entry of `projects`, which brings its rules and\nchannels. Otherwise the repository is a project of its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "Software of the git host. Detected in most cases.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Provider"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token": {
+          "description": "Access token for a private repository, e.g. `${BACKEND_TOKEN}`. For\ngithub.com it defaults to `settings.github_token`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "description": "Address of the repository, as used by `git clone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Secret": {
+      "description": "A value that never appears in logs or debug output.",
+      "type": "string"
+    },
+    "Settings": {
+      "description": "Global behaviour.",
+      "type": "object",
+      "properties": {
+        "cache_hours": {
+          "description": "Reuse answers of GitHub advisories and NVD for this many hours, also when\nscanning by hand. `0` always asks again.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 6,
+          "maximum": 168,
+          "minimum": 0
+        },
+        "concurrency": {
+          "description": "Components scanned at the same time.",
+          "type": "integer",
+          "format": "uint",
+          "default": 8,
+          "maximum": 64,
+          "minimum": 1
+        },
+        "eol_warning_days": {
+          "description": "Warn this many days before a release line reaches end of life.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 90,
+          "minimum": 0
+        },
+        "github_token": {
+          "description": "Recommended: a GitHub token without any scopes; raises the limit from 60 to 5,000\nrequests per hour. Defaults to the `GITHUB_TOKEN` environment variable.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "include_prereleases": {
+          "description": "Also report alpha, beta and release-candidate versions.",
+          "type": "boolean",
+          "default": false
+        },
+        "min_severity": {
+          "description": "Hide vulnerabilities rated below this. Unrated ones are always shown.",
+          "$ref": "#/$defs/Severity",
+          "default": "low"
+        },
+        "remind_after_days": {
+          "description": "Send unresolved findings again after this many days. Off by default.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 1
+        },
+        "run_on_start": {
+          "description": "Scan immediately when `ronda watch` starts.",
+          "type": "boolean",
+          "default": true
+        },
+        "schedule": {
+          "description": "When `ronda watch` scans, as a five-field cron expression.",
+          "type": "string",
+          "default": "0 8 * * *"
+        },
+        "state_file": {
+          "description": "Where already-sent findings are remembered, relative to this file.\nDefaults to `.ronda/state.json`; `RONDA_STATE_FILE` takes precedence.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "timezone": {
+          "description": "IANA time zone the schedule is evaluated in, e.g. `Asia/Jakarta`.",
+          "type": "string",
+          "default": "UTC"
+        },
+        "updates": {
+          "description": "Update levels to report. Security updates are always reported.",
+          "type": "array",
+          "default": [
+            "major",
+            "minor"
+          ],
+          "items": {
+            "$ref": "#/$defs/Level"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Severity": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        {
+          "description": "No source published a rating. Always passes severity filters.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    }
+  }
+}

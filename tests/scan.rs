@@ -1,0 +1,893 @@
+//! Runs complete scans against a local server that plays every data source.
+#![allow(clippy::unwrap_used)]
+
+use std::path::Path;
+use std::time::Duration;
+
+use ronda::config::{self, EventKind, Scope};
+use ronda::http::Http;
+use ronda::model::{Confidence, EolStatus, Report, Severity};
+use ronda::scan::Scanner;
+use ronda::sources::Endpoints;
+use ronda::{event, render};
+use serde_json::{Value, json};
+use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+async fn scan(server: &MockServer, yaml: &str) -> Report {
+    scan_with(server, yaml, Some("test-token"), None).await
+}
+
+async fn scan_with(
+    server: &MockServer,
+    yaml: &str,
+    token: Option<&str>,
+    cache: Option<&Path>,
+) -> Report {
+    let env = |name: &str| token.filter(|_| name == "GITHUB_TOKEN").map(str::to_owned);
+    let loaded = config::parse(yaml, Scope::Full, &env).unwrap();
+    let http = Http::with_backoff(Duration::from_millis(1)).unwrap();
+    Scanner::with_endpoints(
+        http,
+        loaded.config.settings.clone(),
+        cache.map(Path::to_owned),
+        Endpoints::all_at(&server.uri()),
+    )
+    .scan_all(&loaded.components, &loaded.repositories)
+    .await
+}
+
+async fn get(server: &MockServer, route: &str, body: Value) {
+    Mock::given(method("GET"))
+        .and(path(route))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
+async fn get_text(server: &MockServer, route: &str, body: &str) {
+    Mock::given(method("GET"))
+        .and(path(route))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(server)
+        .await;
+}
+
+fn git_tags(tags: &[&str]) -> String {
+    let mut body = String::new();
+    for tag in tags {
+        let line = format!("{} refs/tags/{tag}\n", "a".repeat(40));
+        body.push_str(&format!("{:04x}{line}", line.len() + 4));
+    }
+    body + "0000"
+}
+
+async fn redis(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/redis/redis.git/git-upload-pack"))
+        .and(header("git-protocol", "version=2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(git_tags(&[
+            "7.2.4", "7.2.5", "7.2.11", "7.4.0", "8.0.0", "9.0.0",
+        ])))
+        .mount(server)
+        .await;
+    Mock::given(path("/repos/redis/redis/releases"))
+        .and(header("authorization", "Bearer test-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"tag_name": "9.0.0", "prerelease": true, "published_at": null},
+            {"tag_name": "8.0.0", "prerelease": false, "published_at": "2025-05-02T10:00:00Z"}
+        ])))
+        .mount(server)
+        .await;
+    let advisory = |ghsa: &str, cve: &str, patched: &str| {
+        json!({
+            "ghsa_id": ghsa, "cve_id": cve, "html_url": format!("https://github.com/{ghsa}"),
+            "summary": format!("Problem {cve}"), "severity": "high", "withdrawn_at": null,
+            "vulnerabilities": [{
+                "package": {"ecosystem": "", "name": "redis-server"},
+                "vulnerable_version_range": "All", "patched_versions": patched
+            }]
+        })
+    };
+    get(
+        server,
+        "/repos/redis/redis/security-advisories",
+        json!([
+            advisory("GHSA-aaaa", "CVE-2025-0001", "6.2.20, 7.2.11, 8.0.4"),
+            // Vague advisories: OSV knows that the first was fixed long ago.
+            advisory("GHSA-bbbb", "CVE-2020-0002", "TBD"),
+            advisory("GHSA-cccc", "CVE-2020-0003", "TBD"),
+        ]),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/query"))
+        .and(body_partial_json(json!({"version": "7.2.4"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server)
+        .await;
+    get(
+        server,
+        "/v1/vulns/CVE-2020-0002",
+        json!({
+            "id": "CVE-2020-0002",
+            "affected": [{"ranges": [{
+                "type": "GIT", "repo": "https://github.com/redis/redis",
+                "database_specific": {"extracted_events": [
+                    {"range": [{"introduced": "0"}, {"fixed": "6.0.1"}]}
+                ]}
+            }]}]
+        }),
+    )
+    .await;
+    get(
+        server,
+        "/rest/json/cves/2.0",
+        json!({"totalResults": 1, "vulnerabilities": [{"cve": {
+            "id": "CVE-2025-0001", "vulnStatus": "Analyzed",
+            "descriptions": [{"lang": "en", "value": "long text"}],
+            "metrics": {"cvssMetricV31": [{"type": "Primary", "cvssData": {"baseScore": 9.9}}]},
+            "configurations": [{"nodes": [{"cpeMatch": [{
+                "vulnerable": true, "criteria": "cpe:2.3:a:redis:redis:*:*:*:*:*:*:*:*",
+                "versionStartIncluding": "7.2.0", "versionEndExcluding": "7.2.11"
+            }]}]}]
+        }}]}),
+    )
+    .await;
+    get(
+        server,
+        "/api/v1/products/redis",
+        json!({"result": {"releases": [{"name": "7.2", "isEol": true, "eolFrom": "2025-01-01"}]}}),
+    )
+    .await;
+    get(
+        server,
+        "/known_exploited_vulnerabilities.json",
+        json!({"vulnerabilities": [{"cveID": "CVE-2025-0001"}]}),
+    )
+    .await;
+    get(
+        server,
+        "/data/v1/epss",
+        json!({"data": [{"cve": "CVE-2025-0001", "epss": "0.81"}]}),
+    )
+    .await;
+}
+
+const REDIS: &str = "version: 1\nstack: [{repo: redis/redis, version: '7.2.4'}]";
+
+#[tokio::test]
+async fn combines_all_sources() {
+    let server = MockServer::start().await;
+    redis(&server).await;
+    let report = scan(&server, REDIS).await;
+    assert!(report.is_complete(), "{:?}", report.components[0].errors);
+    let component = &report.components[0];
+
+    let updates = component
+        .updates
+        .iter()
+        .map(|u| u.version.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        updates,
+        ["8.0.0", "7.4.0"],
+        "9.0.0 is flagged as a pre-release"
+    );
+    assert!(component.updates[0].published.is_some());
+
+    assert_eq!(component.vulnerabilities.len(), 2);
+    let confirmed = &component.vulnerabilities[0];
+    assert_eq!(confirmed.id, "CVE-2025-0001");
+    assert_eq!(confirmed.confidence, Confidence::Confirmed);
+    assert_eq!(confirmed.severity, Severity::Critical);
+    assert_eq!(confirmed.sources, ["github", "nvd"]);
+    assert_eq!(confirmed.epss, Some(0.81));
+    assert!(confirmed.known_exploited);
+    assert_eq!(confirmed.fixed_in.as_ref().unwrap().to_string(), "7.2.11");
+
+    let vague = &component.vulnerabilities[1];
+    assert_eq!(vague.id, "CVE-2020-0003");
+    assert_eq!(vague.confidence, Confidence::Possible);
+
+    assert_eq!(component.security_updates.len(), 1);
+    assert_eq!(component.security_updates[0].version.to_string(), "7.2.11");
+    assert_eq!(component.eol.as_ref().unwrap().status, EolStatus::EndOfLife);
+}
+
+#[tokio::test]
+async fn a_failing_source_is_reported_not_hidden() {
+    let server = MockServer::start().await;
+    Mock::given(path("/rest/json/cves/2.0"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(4)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    redis(&server).await;
+    let report = scan(&server, REDIS).await;
+    assert!(!report.is_complete());
+    let component = &report.components[0];
+    assert_eq!(component.errors.len(), 1);
+    assert_eq!(component.errors[0].source, "nvd");
+    assert!(
+        !component.vulnerabilities.is_empty(),
+        "other sources still count"
+    );
+}
+
+#[tokio::test]
+async fn exhausted_github_quota_does_not_hang() {
+    let server = MockServer::start().await;
+    let reset = chrono::Utc::now().timestamp() + 3000;
+    for route in ["releases", "security-advisories"] {
+        Mock::given(path(format!("/repos/redis/redis/{route}")))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("x-ratelimit-remaining", "0")
+                    .insert_header("x-ratelimit-reset", reset.to_string()),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    redis(&server).await;
+    let report = scan(&server, REDIS).await;
+    let errors = &report.components[0].errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("GITHUB_TOKEN"));
+    assert!(
+        !report.components[0].updates.is_empty(),
+        "tags need no API quota"
+    );
+}
+
+#[tokio::test]
+async fn reads_every_registry() {
+    let server = MockServer::start().await;
+    get(
+        &server,
+        "/@acme%2Fui",
+        json!({"versions": {
+            "1.0.0": {}, "2.0.0": {}, "3.0.0": {"deprecated": "broken"}, "2.1.0-rc.1": {}
+        }}),
+    )
+    .await;
+    get(
+        &server,
+        "/pypi/flask/json",
+        json!({"releases": {
+            "1.0": [{"yanked": false}], "2.0": [{"yanked": false}], "3.0": [{"yanked": true}], "4.0": []
+        }}),
+    )
+    .await;
+    get_text(
+        &server,
+        "/se/rd/serde",
+        "{\"vers\":\"1.0.0\"}\n{\"vers\":\"2.0.0\"}\n{\"vers\":\"3.0.0\",\"yanked\":true}\n",
+    )
+    .await;
+    get_text(&server, "/github.com/!burnt!sushi/toml/@v/list", "v1.0.0\n").await;
+    get_text(
+        &server,
+        "/github.com/!burnt!sushi/toml/v2/@v/list",
+        "v2.0.0\n",
+    )
+    .await;
+    get_text(
+        &server,
+        "/org/acme/lib/maven-metadata.xml",
+        "<metadata><versioning><latest>9</latest><versions><version>1.0.0</version><version>2.0.0</version></versions></versioning></metadata>",
+    )
+    .await;
+    get(
+        &server,
+        "/api/v1/versions/rack.json",
+        json!([{"number": "1.0.0"}, {"number": "2.0.0"}, {"number": "3.0.0", "prerelease": true}]),
+    )
+    .await;
+    get(
+        &server,
+        "/p2/acme/lib.json",
+        json!({"packages": {"acme/lib": [{"version": "v2.0.0"}, {"version": "v1.0.0"}]}}),
+    )
+    .await;
+    get(
+        &server,
+        "/v3-flatcontainer/acme.lib/index.json",
+        json!({"versions": ["1.0.0", "2.0.0", "3.0.0-beta1"]}),
+    )
+    .await;
+    get(
+        &server,
+        "/v2/library/app/tags/list",
+        json!({"tags": ["latest", "1.0.0-alpine3.19", "2.0.0-alpine3.20", "3.0.0", "4-alpine"]}),
+    )
+    .await;
+
+    for (package, version, expected) in [
+        ("npm:@acme/ui", "1.0.0", "2.0.0"),
+        ("pypi:flask", "1.0", "2.0"),
+        ("cargo:serde", "1.0.0", "2.0.0"),
+        ("go:github.com/BurntSushi/toml", "1.0.0", "2.0.0"),
+        ("maven:org.acme:lib", "1.0.0", "2.0.0"),
+        ("gem:rack", "1.0.0", "2.0.0"),
+        ("composer:acme/lib", "1.0.0", "2.0.0"),
+        ("nuget:Acme.Lib", "1.0.0", "2.0.0"),
+        ("docker:app", "1.0.0-alpine3.19", "2.0.0-alpine3.20"),
+    ] {
+        let yaml = format!(
+            "version: 1\nstack: [{{package: '{package}', version: '{version}', osv: false}}]"
+        );
+        let report = scan(&server, &yaml).await;
+        let component = &report.components[0];
+        assert!(
+            component.errors.is_empty(),
+            "{package}: {:?}",
+            component.errors
+        );
+        assert_eq!(
+            component.updates.len(),
+            1,
+            "{package}: {:?}",
+            component.updates
+        );
+        assert_eq!(
+            component.updates[0].version.to_string(),
+            expected,
+            "{package}"
+        );
+    }
+}
+
+async fn requests_to(server: &MockServer, part: &str) -> usize {
+    let requests = server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|r| r.url.path().contains(part))
+        .count()
+}
+
+#[tokio::test]
+async fn without_a_token_one_github_request_is_enough() {
+    let server = MockServer::start().await;
+    redis(&server).await;
+    let report = scan_with(&server, REDIS, None, None).await;
+    assert!(report.is_complete(), "{:?}", report.components[0].errors);
+    assert!(!report.components[0].updates.is_empty());
+    assert_eq!(requests_to(&server, "/repos/").await, 1);
+}
+
+#[tokio::test]
+async fn saved_answers_serve_every_version() {
+    let server = MockServer::start().await;
+    redis(&server).await;
+    let cache = tempfile::tempdir().unwrap();
+    let stack = "version: 1
+stack:
+  - {name: a, repo: redis/redis, version: '7.2.4', osv: false}
+  - {name: b, repo: redis/redis, version: '7.2.11', osv: false}";
+    for _ in 0..2 {
+        let report = scan_with(&server, stack, None, Some(cache.path())).await;
+        let has = |index: usize| {
+            let found = &report.components[index].vulnerabilities;
+            found.iter().any(|v| v.id == "CVE-2025-0001")
+        };
+        assert_eq!(report.components[0].name, "a");
+        assert!(has(0) && !has(1));
+    }
+    assert_eq!(requests_to(&server, "/repos/").await, 1);
+    assert_eq!(requests_to(&server, "/cves/").await, 1);
+}
+
+#[tokio::test]
+async fn old_answers_replace_failed_requests_and_say_so() {
+    let cache = tempfile::tempdir().unwrap();
+    let stack = format!("{REDIS}\nsettings: {{cache_hours: 0}}");
+    let server = MockServer::start().await;
+    redis(&server).await;
+    let before = scan_with(&server, &stack, None, Some(cache.path())).await;
+
+    let limited = MockServer::start().await;
+    Mock::given(path("/repos/redis/redis/security-advisories"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .insert_header("x-ratelimit-remaining", "0")
+                .insert_header("retry-after", "3000"),
+        )
+        .with_priority(1)
+        .mount(&limited)
+        .await;
+    redis(&limited).await;
+    let after = scan_with(&limited, &stack, None, Some(cache.path())).await;
+    assert!(after.is_complete(), "{:?}", after.components[0].errors);
+    assert_eq!(
+        before.components[0].vulnerabilities.len(),
+        after.components[0].vulnerabilities.len()
+    );
+    let notes = &after.components[0].notes;
+    assert!(
+        notes[0].contains("github data is less than an hour old"),
+        "{notes:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_small_quota_covers_a_large_stack_over_several_scans() {
+    let cache = tempfile::tempdir().unwrap();
+    let stack = "version: 1
+settings: {cache_hours: 0, concurrency: 1}
+stack:
+  - {repo: x/a, version: '1.0', osv: false}
+  - {repo: x/b, version: '1.0', osv: false}
+  - {repo: x/c, version: '1.0', osv: false}";
+    for expected_gaps in [2, 1, 0] {
+        // One successful advisory request per "hour".
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(git_tags(&["1.0"])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("x-ratelimit-remaining", "0")
+                    .insert_header("retry-after", "3000"),
+            )
+            .mount(&server)
+            .await;
+        let report = scan_with(&server, stack, None, Some(cache.path())).await;
+        let gaps = report.components.iter().filter(|c| !c.errors.is_empty());
+        assert_eq!(gaps.count(), expected_gaps);
+        assert!(
+            requests_to(&server, "/repos/").await <= 2,
+            "stops asking once refused"
+        );
+    }
+}
+
+const TWO_PROJECTS: &str = "version: 1
+settings: {cache_hours: 0}
+projects:
+  - name: shop
+    stack: [{repo: redis/redis, version: '7.2.4', osv: false}]
+  - name: blog
+    stack: [{repo: redis/redis, version: '7.2.11', osv: false}]";
+
+#[tokio::test]
+async fn projects_are_reported_separately_and_share_requests() {
+    let server = MockServer::start().await;
+    redis(&server).await;
+    let cache = tempfile::tempdir().unwrap();
+    let report = scan_with(&server, TWO_PROJECTS, None, Some(cache.path())).await;
+    let keys = report
+        .components
+        .iter()
+        .map(|c| c.key())
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["shop/redis", "blog/redis"]);
+    assert_eq!(requests_to(&server, "/repos/").await, 1);
+    assert_eq!(requests_to(&server, "/cves/").await, 1);
+
+    let mut fingerprints = event::from_report(&report)
+        .into_iter()
+        .map(|e| e.fingerprint)
+        .collect::<Vec<_>>();
+    let total = fingerprints.len();
+    fingerprints.sort();
+    fingerprints.dedup();
+    assert_eq!(
+        fingerprints.len(),
+        total,
+        "projects must not hide each other's findings"
+    );
+
+    let text = anstream::adapter::strip_str(&render::terminal(&report, true)).to_string();
+    assert!(
+        text.contains("  [shop]") && text.contains("in 2 projects"),
+        "{text}"
+    );
+    let markdown = render::markdown(&report);
+    assert!(
+        markdown.contains("| shop | [redis]") && markdown.contains("\n### redis 7.2.4 (shop)\n"),
+        "{markdown}"
+    );
+}
+
+#[tokio::test]
+async fn every_finding_has_a_link() {
+    let server = MockServer::start().await;
+    redis(&server).await;
+    let complete = scan(&server, REDIS).await;
+    // Nothing answers here, so every source fails.
+    let broken = scan(&MockServer::start().await, REDIS).await;
+    let mut kinds = Vec::new();
+    for report in [&complete, &broken] {
+        let text = render::terminal(report, true);
+        for event in event::from_report(report) {
+            let url = event.url.unwrap_or_default();
+            assert!(url.starts_with("https://"), "{}: no link", event.title);
+            assert!(text.contains(&url), "{url} is missing in the report");
+            kinds.push(event.kind);
+        }
+    }
+    for kind in [
+        EventKind::Vulnerability,
+        EventKind::SecurityUpdate,
+        EventKind::Major,
+        EventKind::Eol,
+        EventKind::ScanError,
+    ] {
+        assert!(kinds.contains(&kind), "{kind:?} was not covered");
+    }
+}
+
+#[tokio::test]
+async fn says_what_was_only_partly_checked() {
+    let server = MockServer::start().await;
+    Mock::given(path("/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(git_tags(&["1.0"])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    let stack = "version: 1
+stack:
+  - {repo: x/unknown, version: '1.0'}
+  - {repo: x/decided, version: '1.0', cpe: false, eol: false}";
+    let report = scan(&server, stack).await;
+    let text = anstream::adapter::strip_str(&render::terminal(&report, false)).to_string();
+    assert!(text.contains("Only partly checked: unknown\n"), "{text}");
+    assert!(text.contains("Nothing to do (2)"), "{text}");
+    assert!(render::markdown(&report).contains("**Only partly checked:** unknown."));
+}
+
+/// Answers for the packages of `MANIFEST` and `LOCK`.
+async fn npm_packages(server: &MockServer) {
+    for (name, newest) in [("direct", "2.0.0"), ("calm", "1.1.0"), ("deep", "1.0.1")] {
+        let body = json!({"versions": {"1.0.0": {}, newest: {}}});
+        get(server, &format!("/{name}"), body).await;
+    }
+    Mock::given(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [{"vulns": [{"id": "GHSA-deep"}]}, {}]
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+    Mock::given(path("/v1/query"))
+        .and(body_partial_json(json!({"package": {"name": "deep"}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"vulns": [{
+            "id": "GHSA-deep", "summary": "Bad", "database_specific": {"severity": "CRITICAL"},
+            "affected": [{"package": {"ecosystem": "npm", "name": "deep"}, "ranges": [
+                {"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.0.1"}]}
+            ]}]
+        }]})))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(path("/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server)
+        .await;
+}
+
+const LOCK: &str = r#"{"lockfileVersion": 3, "packages": {
+    "": {"dependencies": {"calm": "1", "direct": "1", "secret": "1"}, "devDependencies": {"t": "1"}},
+    "node_modules/calm": {"version": "1.0.0"},
+    "node_modules/direct": {"version": "1.0.0"},
+    "node_modules/secret": {"version": "1.0.0"},
+    "node_modules/deep": {"version": "1.0.0"},
+    "node_modules/fine": {"version": "1.0.0"},
+    "node_modules/t": {"version": "1.0.0", "dev": true}
+}}"#;
+
+fn check_repository(report: &Report) {
+    let names = report
+        .components
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect::<Vec<_>>();
+    // Security first, then major, then minor upgrades.
+    assert_eq!(names, ["deep", "direct", "calm"]);
+    assert!(report.components[0].indirect);
+    assert_eq!(
+        report.components[0].security_updates[0].version.to_string(),
+        "1.0.1"
+    );
+    let repository = &report.repositories[0];
+    assert_eq!(repository.problems, Vec::<String>::new());
+    assert_eq!((repository.direct, repository.indirect), (3, 2));
+    assert_eq!(repository.development, 1);
+    assert_eq!(repository.skipped[0].names, ["secret 1.0.0"]);
+    assert!(report.is_complete());
+
+    let text = anstream::adapter::strip_str(&render::terminal(report, false)).to_string();
+    let markdown = render::markdown(report);
+    for text in [&text, &markdown] {
+        let security = text.find("Security issues (1)").unwrap();
+        assert!(security < text.find("Upgrades (2)").unwrap(), "{text}");
+        assert!(text.contains("secret 1.0.0"), "{text}");
+        assert!(text.contains("package-lock.json"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn watches_a_folder() {
+    let server = MockServer::start().await;
+    npm_packages(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("package-lock.json"), LOCK).unwrap();
+    let installed = folder.path().join("node_modules/x");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::write(installed.join("package-lock.json"), "{").unwrap();
+    let path = serde_json::to_string(folder.path()).unwrap();
+    let yaml = format!("version: 1\nrepositories: [{{name: app, path: {path}}}]");
+    check_repository(&scan(&server, &yaml).await);
+}
+
+fn archive() -> Vec<u8> {
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut archive = tar::Builder::new(encoder);
+    for (name, text) in [
+        ("app-1a2b/README.md", "x"),
+        ("app-1a2b/package-lock.json", LOCK),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_mode(0o644);
+        archive
+            .append_data(&mut header, name, text.as_bytes())
+            .unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
+#[tokio::test]
+async fn watches_private_repositories_on_every_host() {
+    for (url, options, route) in [
+        ("https://github.com/me/app", "", "/repos/me/app/tarball"),
+        (
+            "git@gitlab.com:group/sub/app.git",
+            ", branch: main",
+            "/api/v4/projects/group%2Fsub%2Fapp/repository/archive.tar.gz",
+        ),
+        (
+            "https://codeberg.org/me/app",
+            "",
+            "/api/v1/repos/me/app/archive/trunk.tar.gz",
+        ),
+        (
+            "https://bitbucket.org/me/app",
+            "",
+            "/me/app/get/HEAD.tar.gz",
+        ),
+        // Unknown host: it does not answer like Gitea, so it must be GitLab.
+        (
+            "https://git.example.com/me/app",
+            "",
+            "/api/v4/projects/me%2Fapp/repository/archive.tar.gz",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        npm_packages(&server).await;
+        let allowed = || header("authorization", "Bearer repo-token");
+        Mock::given(path(route))
+            .and(allowed())
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(archive()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/repos/me/app"))
+            .and(allowed())
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"default_branch": "trunk"})),
+            )
+            .mount(&server)
+            .await;
+        let yaml =
+            format!("version: 1\nrepositories: [{{url: '{url}', token: repo-token{options}}}]");
+        check_repository(&scan(&server, &yaml).await);
+
+        let refused = format!("version: 1\nrepositories: [{{url: '{url}'}}]");
+        let report = scan_with(&server, &refused, None, None).await;
+        assert!(!report.is_complete());
+        let problem = &report.repositories[0].problems[0];
+        assert!(problem.contains("set `token`"), "{problem}");
+        let events = event::from_report(&report);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, EventKind::ScanError);
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_download_is_not_a_clean_result() {
+    let server = MockServer::start().await;
+    let mut cut = archive();
+    cut.truncate(cut.len() / 2);
+    Mock::given(path("/repos/me/app/tarball"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(cut))
+        .mount(&server)
+        .await;
+    let yaml = "version: 1\nrepositories: [{url: 'https://github.com/me/app'}]";
+    let report = scan(&server, yaml).await;
+    assert!(!report.is_complete());
+    let text = render::terminal(&report, false);
+    assert!(text.contains("not usable"), "{text}");
+}
+
+#[tokio::test]
+async fn repositories_follow_the_rules_of_their_project() {
+    let server = MockServer::start().await;
+    npm_packages(&server).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("package-lock.json"), LOCK).unwrap();
+    let path = serde_json::to_string(folder.path()).unwrap();
+    let yaml = format!(
+        "version: 1
+projects:
+  - {{name: shop, updates: [major], stack: [{{package: 'npm:calm', version: '1.0.0'}}]}}
+repositories:
+  - {{path: {path}, name: app, project: shop, ignore: [GHSA-deep]}}"
+    );
+    let report = scan(&server, &yaml).await;
+    let found = report
+        .components
+        .iter()
+        .map(|c| (c.key(), c.updates.len()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [("shop/direct".to_owned(), 1), ("shop/calm".to_owned(), 0)]
+    );
+}
+
+/// A project that uses `root` 1.0.0, which needs `middle` 1.0.0, which needs `deep`
+/// 1.0.0. Only `deep` is vulnerable, up to 1.0.1. `manifests` says what the published
+/// versions of the packages ask for.
+async fn advice(manifests: &[(&str, Value)], manifest_extra: &str) -> Report {
+    let server = MockServer::start().await;
+    for (name, versions) in manifests {
+        get(&server, &format!("/{name}"), json!({"versions": versions})).await;
+    }
+    let result = json!({"results": [{"vulns": [{"id": "GHSA-deep"}]}, {}]});
+    Mock::given(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(result))
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/query"))
+        .and(body_partial_json(json!({"package": {"name": "deep"}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"vulns": [{
+            "id": "GHSA-deep", "summary": "Bad", "database_specific": {"severity": "CRITICAL"},
+            "affected": [{"package": {"ecosystem": "npm", "name": "deep"}, "ranges": [
+                {"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.0.1"}]}
+            ]}]
+        }]})))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let folder = tempfile::tempdir().unwrap();
+    let lock = r#"{"lockfileVersion": 3, "packages": {
+        "": {"dependencies": {"root": "^1.0.0"}},
+        "node_modules/root": {"version": "1.0.0", "dependencies": {"middle": "^1.0.0"}},
+        "node_modules/middle": {"version": "1.0.0", "dependencies": {"deep": "1.0.0"}},
+        "node_modules/deep": {"version": "1.0.0"}
+    }}"#;
+    std::fs::write(folder.path().join("package-lock.json"), lock).unwrap();
+    let manifest = format!("{{\"dependencies\": {{\"root\": \"^1.0.0\"}}{manifest_extra}}}");
+    std::fs::write(folder.path().join("package.json"), manifest).unwrap();
+    let path = serde_json::to_string(folder.path()).unwrap();
+    let yaml = format!("version: 1\nrepositories: [{{name: app, path: {path}}}]");
+    scan(&server, &yaml).await
+}
+
+fn commands(report: &Report) -> Vec<&str> {
+    let actions = report.actions.iter();
+    actions.filter_map(|a| a.command.as_deref()).collect()
+}
+
+#[tokio::test]
+async fn advises_the_smallest_step_that_works() {
+    let deep = || ("deep", json!({"1.0.0": {}, "1.0.1": {}, "1.1.0-rc.1": {}}));
+    let needs = |name: &str, range: &str| json!({"dependencies": {name: range}});
+
+    // Everybody allows the fix already.
+    let report = advice(
+        &[
+            deep(),
+            ("middle", json!({"1.0.0": needs("deep", "^1.0.0")})),
+            ("root", json!({"1.0.0": needs("middle", "^1.0.0")})),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(commands(&report), ["npm update deep"]);
+    assert_eq!(
+        report.components[0].pulled_in_by,
+        [["root 1.0.0", "middle 1.0.0"]]
+    );
+    let text = anstream::adapter::strip_str(&render::todo(&report, false)).to_string();
+    assert!(text.contains("1. Update deep 1.0.0 → 1.0.1"), "{text}");
+    let text = anstream::adapter::strip_str(&render::terminal(&report, false)).to_string();
+    assert!(
+        text.contains("pulled in by root 1.0.0 → middle 1.0.0"),
+        "{text}"
+    );
+    let markdown = render::markdown(&report);
+    assert!(
+        markdown.contains("```bash\nnpm update deep\n```"),
+        "{markdown}"
+    );
+
+    // A newer `middle` allows it, and `root` allows the newer `middle`. A deprecated
+    // release is no way out.
+    let mut deprecated = needs("deep", "^1.0.1");
+    deprecated["deprecated"] = json!("broken");
+    let middle = json!({
+        "1.0.0": needs("deep", "1.0.0"),
+        "1.0.5": deprecated,
+        "1.1.0": needs("deep", "^1.0.1"),
+    });
+    let root = json!({"1.0.0": needs("middle", "^1.0.0")});
+    let report = advice(&[deep(), ("middle", middle.clone()), ("root", root)], "").await;
+    assert_eq!(commands(&report), ["npm update middle"]);
+
+    // `root` has to move, but no further than necessary.
+    let root = json!({
+        "1.0.0": needs("middle", "1.0.0"),
+        "1.1.0": needs("middle", "1.0.0"),
+        "1.2.0": needs("middle", "^1.1.0"),
+        "2.0.0": {},
+    });
+    let report = advice(&[deep(), ("middle", middle.clone()), ("root", root)], "").await;
+    assert_eq!(commands(&report), ["npm install root@1.2.0"]);
+    assert_eq!(report.actions[0].fixes[0].component, "deep");
+
+    // Nobody has picked up the fix.
+    let root = json!({"1.0.0": needs("middle", "1.0.0"), "2.0.0": needs("middle", "1.0.0")});
+    let report = advice(&[deep(), ("middle", middle.clone()), ("root", root)], "").await;
+    assert!(commands(&report).is_empty());
+    let notes = report.actions[0].notes.join("\n");
+    assert!(
+        notes.contains("deep 1.0.0 is held back by root 1.0.0"),
+        "{notes}"
+    );
+    assert!(notes.contains("\"deep@1\": \"^1.0.1\""), "{notes}");
+
+    // The project itself is in the way.
+    let root = json!({"1.0.0": needs("middle", "^1.0.0")});
+    let report = advice(
+        &[deep(), ("middle", middle), ("root", root)],
+        ", \"overrides\": {\"deep\": \"1.0.0\"}",
+    )
+    .await;
+    let notes = report.actions[0].notes.join("\n");
+    assert!(notes.contains("held back by an override"), "{notes}");
+}
+
+#[tokio::test]
+async fn admits_when_the_registry_cannot_tell() {
+    let deep = ("deep", json!({"1.0.0": {}, "1.0.1": {}}));
+    let report = advice(&[deep], "").await;
+    assert_eq!(commands(&report), ["npm update deep"]);
+    let notes = report.actions[0].notes.join("\n");
+    assert!(notes.contains("If deep stays at 1.0.0"), "{notes}");
+    assert!(notes.contains("root"), "{notes}");
+}

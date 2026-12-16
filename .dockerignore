@@ -1,0 +1,7 @@
+target
+.git
+.github
+.ronda
+.env
+docs
+ronda-report-*.md

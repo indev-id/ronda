@@ -1,0 +1,44 @@
+# Several projects in one file. Every option is described in docs/configuration.md.
+version: 1
+
+# Shared by all projects.
+settings:
+  schedule: "0 8 * * *"
+  timezone: Asia/Jakarta
+
+projects:
+  - name: shop
+    min_severity: medium
+    stack:
+      - repo: postgres/postgres
+        version: "16.2"
+      - package: npm:next
+        version: "14.1.0"
+    # Only gets the findings of this project.
+    notifications:
+      - type: slack
+        webhook_url: ${SHOP_SLACK_WEBHOOK_URL}
+
+  - name: internal-tools
+    updates: [major]
+    stack:
+      - repo: redis/redis
+        version: "7.2.4"
+      - repo: grafana/grafana
+        version: "10.4.0"
+    notifications:
+      - type: telegram
+        bot_token: ${TELEGRAM_BOT_TOKEN}
+        chat_id: "-1001234567890"
+
+# Gets the findings of all projects.
+notifications:
+  - type: email
+    name: security-team
+    min_severity: critical
+    events: [vulnerability, security_update]
+    smtp_host: smtp.example.com
+    username: ${SMTP_USERNAME}
+    password: ${SMTP_PASSWORD}
+    from: Ronda <ronda@example.com>
+    to: [security@example.com]

@@ -1,0 +1,24 @@
+# Every option is described in docs/configuration.md.
+# For completion in your editor: ronda schema > ronda.schema.json, then add
+# "yaml-language-server: $schema=ronda.schema.json" as the first comment line.
+version: 1
+
+settings:
+  schedule: "0 8 * * *"   # used by `ronda watch`: every day at 08:00
+  timezone: UTC
+
+# The software you run. Always quote versions.
+stack:
+  - repo: redis/redis
+    version: "7.2.4"
+
+  - repo: postgres/postgres
+    version: "16.2"
+
+  - package: npm:express
+    version: "4.18.2"
+
+# Where new findings go. Remove the # to enable.
+# notifications:
+#   - type: slack
+#     webhook_url: ${SLACK_WEBHOOK_URL}

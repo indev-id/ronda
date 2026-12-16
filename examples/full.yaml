@@ -1,0 +1,47 @@
+# A larger configuration. Every option is described in docs/configuration.md.
+version: 1
+
+settings:
+  schedule: "0 8 * * 1-5"
+  timezone: Asia/Jakarta
+  updates: [major, minor]
+
+stack:
+  # Two versions of the same product need names.
+  - name: postgres-main
+    repo: postgres/postgres
+    version: "16.2"
+  - name: postgres-legacy
+    repo: postgres/postgres
+    version: "13.14"
+    updates: [major]
+
+  - package: docker:nginx
+    version: "1.25.3-alpine"
+
+  - repo: nodejs/node
+    version: "20.11.0"
+
+  - package: npm:next
+    version: "14.1.0"
+
+  # Not in the catalog, so the identifiers are given here.
+  - repo: apache/airflow
+    version: "2.8.0"
+    cpe: apache:airflow
+    eol: apache-airflow
+    osv: pypi:apache-airflow
+
+notifications:
+  - type: slack
+    name: security
+    webhook_url: ${SLACK_WEBHOOK_URL}
+    min_severity: high
+    events: [vulnerability, security_update, eol]
+
+  - type: email
+    smtp_host: smtp.example.com
+    username: ${SMTP_USERNAME}
+    password: ${SMTP_PASSWORD}
+    from: Ronda <ronda@example.com>
+    to: [team@example.com]

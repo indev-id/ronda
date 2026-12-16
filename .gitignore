@@ -1,0 +1,33 @@
+/target
+.DS_Store
+
+# Secrets and state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.ronda/
+
+# Your own configuration and reports say what you run and where it is vulnerable
+/ronda.yaml
+/*-test.yaml
+/ronda-report-*
+
+# Internal documents. The manual in docs/ is public and belongs here.
+/internal/
+/docs/internal/
+/prd/
+/docs/prd/
+/PRD*
+/docs/PRD*
+*.prd.md
+/notes/
+/TODO.md
+/PLAN.md
+
+# Personal settings of editors and assistants
+.idea/
+.vscode/
+.claude/
+CLAUDE.local.md

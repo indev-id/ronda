@@ -1,0 +1,12 @@
+# Ronda
+
+> Command-line tool that checks the versions of open-source software you run for new releases, security updates, vulnerabilities and end-of-life dates, and notifies chat or email. Configured with one YAML file.
+
+## Docs
+
+- [AI guide](docs/ai-guide.md): procedure and rules for writing ronda.yaml. Read this first.
+- [Configuration](docs/configuration.md): every option with type and default
+- [Notifications](docs/notifications.md): channels and filters
+- [JSON Schema](schema/ronda.schema.json): machine-readable configuration format
+- [Deployment](docs/deployment.md)
+- [How it works](docs/how-it-works.md): sources, matching, limits
