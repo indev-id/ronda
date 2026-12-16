@@ -97,11 +97,11 @@ It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
 
 ## Where it can notify you
 
-<img src="assets/channels/slack.svg" alt="" width="18" height="18" align="center"> Slack &nbsp;
-<img src="assets/channels/teams.svg" alt="" width="18" height="18" align="center"> Teams &nbsp;
-<img src="assets/channels/discord.svg" alt="" width="18" height="18" align="center"> Discord &nbsp;
-<img src="assets/channels/telegram.svg" alt="" width="18" height="18" align="center"> Telegram &nbsp;
-<img src="assets/channels/email.svg" alt="" width="18" height="18" align="center"> Email &nbsp;
+<img src="assets/channels/slack.svg" alt="" width="18" height="18" align="texttop"> Slack &nbsp;
+<img src="assets/channels/teams.svg" alt="" width="18" height="18" align="texttop"> Teams &nbsp;
+<img src="assets/channels/discord.svg" alt="" width="18" height="18" align="texttop"> Discord &nbsp;
+<img src="assets/channels/telegram.svg" alt="" width="18" height="18" align="texttop"> Telegram &nbsp;
+<img src="assets/channels/email.svg" alt="" width="18" height="18" align="texttop"> Email &nbsp;
 and [more](docs/notifications.md)
 
 ## "Isn't that just Dependabot?"
