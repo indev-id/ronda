@@ -1,0 +1,16 @@
+name: Missing or wrong software
+description: Ronda doesn't know a project, or knows it wrongly
+labels: [catalog, needs triage]
+body:
+  - type: input
+    id: project
+    attributes:
+      label: Project
+      placeholder: postgres/postgres, npm:next or docker:nginx
+    validations: { required: true }
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is missing or wrong?
+      description: For a wrong or missing CVE, please add a link to the advisory.
+    validations: { required: true }

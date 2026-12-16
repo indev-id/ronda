@@ -1,7 +1,6 @@
 services:
   ronda:
-    build: .
-    image: ronda:latest
+    image: indevid/ronda:latest
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

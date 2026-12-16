@@ -4,6 +4,14 @@
 
 # Ronda
 
+<p>
+  <a href="https://github.com/indev-id/ronda/actions/workflows/ci.yml"><img src="https://github.com/indev-id/ronda/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/indev-id/ronda/releases"><img src="https://img.shields.io/github/v/release/indev-id/ronda?label=release" alt="Release"></a>
+  <a href="https://hub.docker.com/r/indevid/ronda"><img src="https://img.shields.io/docker/pulls/indevid/ronda?label=docker%20pulls" alt="Docker pulls"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/contributions-welcome-brightgreen" alt="Contributions welcome"></a>
+</p>
+
 **AI writes your code faster than ever. It helps people break into it faster, too.**
 
 In one 2025 attack, AI did [80 to 90% of the work](https://www.anthropic.com/news/disrupting-AI-espionage).
@@ -24,11 +32,7 @@ Ronda tells you early: which CVE hits you, how bad it is, and which upgrade fixe
 ## Try it
 
 ```bash
-docker build -t ronda https://github.com/indev-id/ronda.git
-```
-
-```bash
-docker run --rm -v "$PWD:/app:ro" ronda check /app
+docker run --rm -v "$PWD:/app:ro" indevid/ronda check /app
 ```
 
 No account, no config, no API key. Your folder is read-only.
@@ -49,18 +53,24 @@ Not much. It's one program of about 10 MB, with nothing else to install.
 
 ## Install
 
+Linux and macOS ([read the script](install.sh)):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/indev-id/ronda/main/install.sh | sh
+```
+
+Windows: download it from [Releases](https://github.com/indev-id/ronda/releases).
+
+With Docker: [indevid/ronda](https://hub.docker.com/r/indevid/ronda).
+
 With [Rust](https://rustup.rs) 1.88 or newer:
 
 ```bash
 cargo install --locked --git https://github.com/indev-id/ronda
 ```
 
-Linux and macOS, once the first [release](https://github.com/indev-id/ronda/releases)
-is out ([read the script](install.sh)):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/indev-id/ronda/main/install.sh | sh
-```
+Ronda is at 0.x: it works, but commands and configuration can still
+[change](CHANGELOG.md).
 
 ## Set it up
 
@@ -197,7 +207,14 @@ The rest is in `ronda help`.
 [Let an AI write your config](docs/ai-guide.md) ·
 [Development](docs/development.md)
 
-Found a bug? [Tell us](https://github.com/indev-id/ronda/issues).
+## Join in
+
+Found a bug, or missing something? [Open an issue](https://github.com/indev-id/ronda/issues/new/choose).
+Want to help? Start with [Contributing](CONTRIBUTING.md). Found a security problem?
+[Report it privately](SECURITY.md).
+
+Ronda is free software under the [GPL-3.0-or-later](LICENSE): use it, change it and share
+it, also at work. If you pass on a changed version, share its source too.
 
 ## Made by Indev
 

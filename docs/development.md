@@ -50,10 +50,14 @@ indev.id and stays as it is.
 
 ## Releasing
 
-1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit.
+1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, add a
+   section with that version to `CHANGELOG.md`, commit.
 2. Push a matching tag, e.g. `v0.1.0`.
 
 The release workflow builds the binaries, publishes them with checksums as a GitHub
-release and pushes the image to the GitHub container registry. It then installs the
+release and pushes the image to the GitHub container registry. It also pushes to
+[Docker Hub](https://hub.docker.com/r/indevid/ronda) if the repository has the secret
+`DOCKERHUB_TOKEN` and the variable `DOCKERHUB_USERNAME`. The text shown there is
+[docker-hub.md](docker-hub.md); copy it over when it changes. The workflow then installs the
 release with `install.sh` on Linux and macOS. The names of the archives are part of
 that script, so change both together.

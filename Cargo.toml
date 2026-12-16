@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 description = "Watches the open-source software you run for new releases, security fixes, vulnerabilities and end-of-life dates."
 repository = "https://github.com/indev-id/ronda"
+license = "GPL-3.0-or-later"
 publish = false
 readme = "README.md"
 keywords = ["security", "vulnerability", "monitoring", "releases", "devops"]

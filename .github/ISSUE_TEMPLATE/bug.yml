@@ -1,0 +1,42 @@
+name: Bug
+description: Something doesn't work, or Ronda reports something wrong
+labels: [bug, needs triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. **Issues are public:** remove tokens, webhook addresses and private project names first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: The command you ran. If you can, one that needs no config, such as `ronda check npm:next@14.2.0`.
+      placeholder: ronda check npm:next@14.2.0
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: The part of ronda.yaml that matters
+      render: yaml
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `ronda --version`
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where does it run?
+      options: [Linux, macOS, Windows, Docker]
+    validations: { required: true }

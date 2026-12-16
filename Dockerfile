@@ -15,6 +15,7 @@ RUN mkdir /data
 # Static binary, CA certificates and an unprivileged user. No shell.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /ronda /usr/local/bin/ronda
+COPY LICENSE /LICENSE
 COPY --from=build --chown=nonroot:nonroot /data /data
 ENV RONDA_CONFIG=/etc/ronda/ronda.yaml \
     RONDA_STATE_FILE=/data/state.json
