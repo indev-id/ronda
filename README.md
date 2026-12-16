@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://github.com/indev-id/ronda"><img src="assets/brand/banner.png" alt="Ronda by Indev. Watches the open-source software you run. Tells you what to fix first. From Developer to Developer." width="100%"></a>
+</p>
+
 # Ronda
 
 Ronda watches the open-source software you run. You list what you use and which
@@ -259,3 +263,10 @@ notification failed.
 - [How it works](docs/how-it-works.md): sources, matching and known limits
 - [Configuring Ronda with an AI assistant](docs/ai-guide.md)
 - [Development](docs/development.md)
+
+## Made by Indev
+
+<a href="https://indev.id/en"><img src="assets/brand/indev-mark.svg" alt="Indev" width="40"></a>
+
+Ronda is made by [Indev](https://indev.id/en), a digital product studio in
+Indonesia. From Developer to Developer.

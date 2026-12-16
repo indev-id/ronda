@@ -36,7 +36,7 @@ jobs:
           name="ronda-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$name/"
-          cp -r README.md docs examples schema "$name/"
+          cp -r README.md assets docs examples schema "$name/"
           tar czf "$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:

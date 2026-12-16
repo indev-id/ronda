@@ -42,6 +42,12 @@ Add a line to [catalog/catalog.yaml](../catalog/catalog.yaml). Check that the `c
 returns results on NVD and that the `eol` page exists, then run
 `ronda check owner/name@VERSION` with an old version.
 
+## Brand
+
+`assets/brand/` holds the banner, the social image and the marks of Ronda and Indev.
+Change `build.py` there and run it to draw them again. The logo of Indev comes from
+its website and stays as it is.
+
 ## Releasing
 
 1. Set the version in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit.
