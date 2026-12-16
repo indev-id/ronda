@@ -44,9 +44,9 @@ returns results on NVD and that the `eol` page exists, then run
 
 ## Brand
 
-`assets/brand/` holds the banner, the social image and the marks of Ronda and Indev.
-Change `build.py` there and run it to draw them again. The logo of Indev comes from
-its website and stays as it is.
+`assets/brand/` holds the banner, the social image and the logo of Indev.
+Change `build.py` there and run it to draw the images again. The logo comes from
+indev.id and stays as it is.
 
 ## Releasing
 
