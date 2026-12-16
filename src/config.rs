@@ -182,6 +182,9 @@ pub struct Settings {
     /// scanning by hand. `0` always asks again.
     #[schemars(range(max = 168))]
     pub cache_hours: u32,
+    /// Packages that must not be looked up anywhere, e.g. `@company/*`. Applies to
+    /// what is found in `repositories`.
+    pub private_packages: Vec<String>,
     /// Recommended: a GitHub token without any scopes; raises the limit from 60 to 5,000
     /// requests per hour. Defaults to the `GITHUB_TOKEN` environment variable.
     pub github_token: Option<Secret>,
@@ -201,6 +204,7 @@ impl Default for Settings {
             concurrency: 8,
             state_file: None,
             cache_hours: 6,
+            private_packages: Vec::new(),
             github_token: None,
         }
     }
@@ -1092,6 +1096,13 @@ impl Config {
         ensure!(
             !self.stack.is_empty() || !self.projects.is_empty() || !self.repositories.is_empty(),
             "add at least one component under `stack`, one of `projects`, or one of `repositories`"
+        );
+        ensure!(
+            self.settings
+                .private_packages
+                .iter()
+                .all(|p| p.contains(|c: char| c.is_alphanumeric())),
+            "settings.private_packages: every entry needs a name, e.g. `@company/*`"
         );
         ensure!(
             (1..=64).contains(&self.settings.concurrency),

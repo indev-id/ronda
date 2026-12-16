@@ -3,6 +3,15 @@
 Ronda is at 0.x: it works, but commands and configuration can still change between
 minor versions. Changes that need your attention are listed first.
 
+## Unreleased
+
+- **Private packages stay private**: packages from your own registry are recognised and
+  never looked up. Name others with `settings.private_packages`.
+- **Recommended versions are checked too**: a version with a new vulnerability is skipped
+  if there is a better one, otherwise the advice warns you.
+- Warns that versions built by a Linux distribution may already contain the fix
+- Programs and images come with a signed proof of where they were built
+
 ## 0.1.0
 
 The first public version.

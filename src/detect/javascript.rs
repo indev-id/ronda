@@ -26,7 +26,7 @@ const GROUPS: [(&str, bool); 3] = [
 ];
 
 pub fn handles(name: &str) -> bool {
-    name == "package.json" || LOCK_FILES.contains(&name)
+    matches!(name, "package.json" | ".npmrc" | ".yarnrc.yml") || LOCK_FILES.contains(&name)
 }
 
 pub fn read(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()> {
@@ -163,6 +163,9 @@ fn npm(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()>
             out.skip(path, name, "installed from git or a file");
             continue;
         }
+        if let Some(url) = package["resolved"].as_str() {
+            out.origin(path, Registry::Npm, name, url);
+        }
         let dev = package["dev"].as_bool().unwrap_or(false);
         let direct = direct.contains(&Some(key.as_str()));
         out.package(path, Registry::Npm, name, version, direct, dev);
@@ -217,6 +220,9 @@ fn npm_v1(path: &str, packages: &Value, direct: Option<&HashSet<&str>>, out: &mu
         if let Some(version) = package["version"].as_str() {
             let direct = direct.is_some_and(|d| d.contains(name.as_str()));
             let dev = package["dev"].as_bool().unwrap_or(false);
+            if let Some(url) = package["resolved"].as_str() {
+                out.origin(path, Registry::Npm, name, url);
+            }
             match version.strip_prefix("npm:").and_then(split_key) {
                 Some((name, version)) => {
                     out.package(path, Registry::Npm, name, version, direct, dev);
@@ -308,14 +314,23 @@ fn pnpm_document(path: &str, lock: &Value, out: &mut Collector) {
     });
     for (key, _) in entries(graph) {
         match identity(key) {
-            Some((name, version)) if !version.contains([':', '/']) => out.package(
-                path,
-                Registry::Npm,
-                &name,
-                &version,
-                direct.contains_key(key),
-                !production.contains(key),
-            ),
+            Some((name, version)) if !version.contains([':', '/']) => {
+                // The address is only written down if it is not the usual one.
+                let described = [&lock["packages"][format!("{name}@{version}")], &graph[key]];
+                let url = described
+                    .iter()
+                    .find_map(|d| d["resolution"]["tarball"].as_str())
+                    .unwrap_or("https://registry.npmjs.org");
+                out.origin(path, Registry::Npm, &name, url);
+                out.package(
+                    path,
+                    Registry::Npm,
+                    &name,
+                    &version,
+                    direct.contains_key(key),
+                    !production.contains(key),
+                );
+            }
             _ => out.skip(path, key, "installed from git or a file"),
         }
     }
@@ -356,6 +371,8 @@ fn pnpm_document(path: &str, lock: &Value, out: &mut Collector) {
 struct YarnEntry {
     name: String,
     version: String,
+    /// Where it was downloaded from, if the file says so.
+    url: Option<String>,
     dependencies: Vec<(String, String)>,
 }
 
@@ -408,6 +425,9 @@ fn yarn(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()
             .collect()
     });
     for (index, package) in packages.iter().enumerate() {
+        if let Some(url) = &package.url {
+            out.origin(path, Registry::Npm, &package.name, url);
+        }
         out.package(
             path,
             Registry::Npm,
@@ -476,6 +496,9 @@ fn yarn_classic(text: &str) -> Yarn {
         if let Some(version) = line.strip_prefix("version ") {
             package.version = unquote(version);
         }
+        if let Some(url) = line.strip_prefix("resolved ") {
+            package.url = Some(unquote(url));
+        }
     }
     (specs, packages)
 }
@@ -492,7 +515,10 @@ fn yarn_berry(text: &str) -> Result<Yarn> {
         else {
             continue;
         };
-        let version = version.split("::").next().unwrap_or(version);
+        // `1.0.0::__archiveUrl=https%3A%2F%2F…` if the address is not the usual one.
+        let (version, extra) = version.split_once("::").unwrap_or((version, ""));
+        let url = extra.strip_prefix("__archiveUrl=");
+        let url = url.map(|url| url.replace("%3A", ":").replace("%2F", "/"));
         for spec in key.split(", ") {
             specs.insert(spec.to_owned(), packages.len());
         }
@@ -501,6 +527,7 @@ fn yarn_berry(text: &str) -> Result<Yarn> {
         packages.push(YarnEntry {
             name: name.to_owned(),
             version: version.to_owned(),
+            url: Some(url.unwrap_or_else(|| "https://registry.npmjs.org".to_owned())),
             dependencies: dependencies.collect(),
         });
     }
@@ -563,6 +590,15 @@ fn bun(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()>
         if version.contains([':', '/']) {
             out.skip(path, name, "installed from git or a file");
             continue;
+        }
+        // Empty means the usual registry.
+        if let Some(url) = details[1].as_str() {
+            let url = if url.is_empty() {
+                "https://registry.npmjs.org"
+            } else {
+                url
+            };
+            out.origin(path, Registry::Npm, name, url);
         }
         out.package(
             path,

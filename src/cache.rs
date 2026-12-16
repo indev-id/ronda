@@ -52,16 +52,19 @@ pub struct Cache {
     started: DateTime<Utc>,
     /// Two components with the same product must not ask twice at once.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Used without a directory, so one scan never asks for the same thing twice.
+    memory: std::sync::Mutex<HashMap<String, Vec<u8>>>,
 }
 
 impl Cache {
-    /// Without a directory nothing is remembered.
+    /// Without a directory nothing is remembered after this scan.
     pub fn new(directory: Option<PathBuf>, max_age_hours: u32) -> Self {
         Self {
             directory,
             max_age: Duration::hours(max_age_hours.into()),
             started: Utc::now(),
             locks: Mutex::new(HashMap::new()),
+            memory: std::sync::Mutex::default(),
         }
     }
 
@@ -134,14 +137,22 @@ impl Cache {
     }
 
     fn read<T: DeserializeOwned>(&self, key: &str) -> Option<Entry<T>> {
-        let bytes = std::fs::read(self.path(key)?).ok()?;
+        let bytes = match self.path(key) {
+            Some(path) => std::fs::read(path).ok()?,
+            None => self.memory.lock().ok()?.get(key)?.clone(),
+        };
         let entry: Entry<T> = serde_json::from_slice(&bytes).ok()?;
         (entry.format == FORMAT && entry.key == key).then_some(entry)
     }
 
     /// Failing to save costs a request later, so it never fails a scan.
     fn write<T: Serialize>(&self, key: &str, entry: &Entry<T>) {
-        let Some(path) = self.path(key) else { return };
+        let Some(path) = self.path(key) else {
+            if let (Ok(mut memory), Ok(bytes)) = (self.memory.lock(), serde_json::to_vec(entry)) {
+                memory.insert(key.to_owned(), bytes);
+            }
+            return;
+        };
         let write = |path: &Path| -> std::io::Result<()> {
             if let Some(directory) = path.parent() {
                 std::fs::create_dir_all(directory)?;
@@ -195,9 +206,10 @@ mod tests {
 
     #[tokio::test]
     async fn works_without_or_with_damaged_storage() {
+        // Only for this scan.
         let none = Cache::new(None, 6);
         assert_eq!(get(&none, Ok(1)).await.unwrap().value, 1);
-        assert_eq!(get(&none, Ok(2)).await.unwrap().value, 2);
+        assert_eq!(get(&none, Ok(2)).await.unwrap().value, 1);
 
         let directory = tempfile::tempdir().unwrap();
         let cache = Cache::new(Some(directory.path().to_owned()), 6);

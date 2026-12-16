@@ -242,11 +242,14 @@ pub fn confirm_open_ended(
 
 /// Fills in `fixed_in` and lists upgrades from least to most disruptive.
 ///
-/// Each entry fixes more than the one before, so a patch release that removes
+/// Each entry fixes more than the one before, or as much without bringing something
+/// new, so a patch release that removes
 /// most vulnerabilities is offered even when the rest needs a major upgrade.
+/// `later` are vulnerabilities that only newer versions have, to be stepped over.
 pub fn resolve_fixes(
     current: &Version,
     vulnerabilities: &mut [Vulnerability],
+    later: &[Vulnerability],
     releases: &[Release],
 ) -> Vec<SecurityUpdate> {
     for vulnerability in vulnerabilities.iter_mut() {
@@ -271,6 +274,8 @@ pub fn resolve_fixes(
             let next = highest(
                 &mut fixable
                     .iter()
+                    .copied()
+                    .chain(later)
                     .filter_map(|v| first_safe(&v.ranges, &target, releases)),
             );
             match next {
@@ -308,7 +313,15 @@ pub fn resolve_fixes(
             .map(|u| u.fixes.len())
             .max()
             .unwrap_or(0);
-        if fixed.len() <= best || updates.iter().any(|u| u.version == target) {
+        let is_clean = |version: &Version| {
+            !later
+                .iter()
+                .any(|v| v.ranges.iter().any(|range| range.contains(version)))
+        };
+        let cleaner = fixed.len() == best
+            && is_clean(&target)
+            && !updates.iter().any(|u| u.published && is_clean(&u.version));
+        if (fixed.len() <= best && !cleaner) || updates.iter().any(|u| u.version == target) {
             continue;
         }
         let url = releases
@@ -329,6 +342,8 @@ pub fn resolve_fixes(
                 .max()
                 .unwrap_or(Severity::Unknown),
             fixes: fixed.iter().map(|v| v.id.clone()).collect(),
+            introduces: Vec::new(),
+            unchecked: false,
             url,
         });
     }
@@ -537,7 +552,7 @@ mod tests {
             vulnerability("CVE-2", &[], "< 7.2.1"),
             vulnerability("CVE-3", &[], ">= 7.0"),
         ];
-        let updates = resolve_fixes(&v("7.0.5"), &mut found, &[]);
+        let updates = resolve_fixes(&v("7.0.5"), &mut found, &[], &[]);
         assert_eq!(found[0].fixed_in.as_ref().unwrap().as_str(), "7.0.12");
         assert_eq!(found[1].fixed_in.as_ref().unwrap().as_str(), "7.2.1");
         assert!(found[2].fixed_in.is_none());
@@ -557,16 +572,16 @@ mod tests {
     fn inclusive_ranges_use_the_next_release() {
         let mut found = [vulnerability("CVE-1", &[], "<= 1.4")];
         let all = releases(&["1.4", "1.5.0-rc1", "1.5", "1.6"]);
-        let updates = resolve_fixes(&v("1.2"), &mut found, &all);
+        let updates = resolve_fixes(&v("1.2"), &mut found, &[], &all);
         assert_eq!(updates[0].version.as_str(), "1.5");
-        assert!(resolve_fixes(&v("1.2"), &mut found, &[]).is_empty());
+        assert!(resolve_fixes(&v("1.2"), &mut found, &[], &[]).is_empty());
     }
 
     #[test]
     fn unpublished_fixes_do_not_hide_public_ones() {
         let mut found = [vulnerability("CVE-1", &[], "< 1.1.1zj, >= 3.0, < 3.0.2")];
         let all = releases(&["1.1.1w", "3.0.2"]);
-        let updates = resolve_fixes(&v("1.1.1w"), &mut found, &all);
+        let updates = resolve_fixes(&v("1.1.1w"), &mut found, &[], &all);
         assert_eq!(updates[0].version.as_str(), "1.1.1zj");
         assert!(!updates[0].published);
         assert_eq!(updates[1].version.as_str(), "3.0.2");
@@ -576,13 +591,13 @@ mod tests {
             vulnerability("CVE-1", &[], "< 1.1.1zj"),
             vulnerability("CVE-2", &[], "< 3.0.2"),
         ];
-        let updates = resolve_fixes(&v("1.1.1w"), &mut found, &all);
+        let updates = resolve_fixes(&v("1.1.1w"), &mut found, &[], &all);
         assert_eq!(updates.len(), 2);
         assert!(updates[1].published && updates[1].fixes.len() == 2);
 
         // 3.0.2 was never published, 3.1.0 was.
         let all = releases(&["1.1.1w", "3.0.1", "3.1.0", "3.2.0"]);
-        let updates = resolve_fixes(&v("1.1.1w"), &mut found, &all);
+        let updates = resolve_fixes(&v("1.1.1w"), &mut found, &[], &all);
         assert_eq!(updates[1].version.as_str(), "3.1.0");
         assert!(updates[1].published);
     }

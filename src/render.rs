@@ -978,6 +978,15 @@ fn terminal_component(out: &mut String, report: &ComponentReport, all: bool, sho
         if let Some(url) = &update.url {
             row("", link(url));
         }
+        if !update.introduces.is_empty() {
+            let new = update
+                .introduces
+                .iter()
+                .map(|v| format!("{} ({})", v.id, v.severity.as_str()))
+                .collect::<Vec<_>>();
+            let text = format!("brings new vulnerabilities: {}", crate::plan::shorten(&new));
+            row("", paint(YELLOW, text));
+        }
     }
     for (index, update) in report.updates.iter().enumerate() {
         let url = update.url.as_deref().map(link).unwrap_or_default();

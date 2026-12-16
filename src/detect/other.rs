@@ -228,6 +228,7 @@ fn cargo(files: &Files, path: &str, lock: &toml::Table, out: &mut Collector) -> 
             Some(source) if source.starts_with("registry+") || source.starts_with("sparse+") => {
                 let dev = !production.contains(&index.to_string());
                 let direct = direct.contains_key(&index);
+                out.origin(path, Registry::Cargo, name, source);
                 out.package(path, Registry::Cargo, name, version, direct, dev);
             }
             Some(_) => out.skip(path, name, "installed from git or a file"),
@@ -344,6 +345,9 @@ fn composer(path: &str, text: &str, manifest: Option<&String>, out: &mut Collect
                 out.skip(path, name, "installed from git or a file");
                 continue;
             }
+            // Packagist wants to hear about installations; a repository does not.
+            let url = package["notification-url"].as_str().unwrap_or_default();
+            out.origin(path, Registry::Composer, name, url);
             let is_direct = manifest.is_null() || direct.contains(&name.to_lowercase());
             out.package(path, Registry::Composer, name, version, is_direct, dev);
             for (child, _) in package["require"].as_object().into_iter().flatten() {
@@ -356,15 +360,19 @@ fn composer(path: &str, text: &str, manifest: Option<&String>, out: &mut Collect
 
 fn bundler(path: &str, text: &str, out: &mut Collector) {
     let mut section = "";
+    let mut remote = "";
     let mut gems: Vec<(String, String)> = Vec::new();
     let mut needs = Vec::new();
     let mut direct = HashSet::new();
     for line in text.lines() {
         if !line.starts_with(' ') {
             section = line.trim();
+        } else if let Some(url) = line.strip_prefix("  remote: ") {
+            remote = url.trim();
         } else if let ("GEM", Some(found)) = (section, GEM.captures(line)) {
             // `1.15.0-x86_64-linux` is 1.15.0 for one platform.
             let version = found[2].split('-').next().unwrap_or_default().to_owned();
+            out.origin(path, Registry::RubyGems, &found[1], remote);
             gems.push((found[1].to_owned(), version));
         } else if let ("GEM", true, Some(gem)) = (section, line.starts_with("      "), gems.last())
         {

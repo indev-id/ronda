@@ -65,6 +65,8 @@ pub struct Graph {
     pub manager: Manager,
     pub nodes: BTreeMap<Node, Details>,
     pub overrides: Vec<Override>,
+    /// Names that nobody outside may learn.
+    pub private: BTreeSet<String>,
     /// Dependencies that the lock file names without a version.
     by_name: Vec<(Node, String)>,
 }
@@ -76,6 +78,7 @@ impl Graph {
             manager,
             nodes: BTreeMap::new(),
             overrides: Vec::new(),
+            private: BTreeSet::new(),
             by_name: Vec::new(),
         }
     }

@@ -118,6 +118,14 @@ impl Vulnerability {
         std::iter::once(self.id.as_str()).chain(self.aliases.iter().map(String::as_str))
     }
 
+    /// Whether one of `others` is about the same vulnerability.
+    pub fn is_one_of(&self, others: &[Self]) -> bool {
+        others.iter().any(|other| {
+            let mut ids = other.all_ids();
+            ids.any(|id| self.all_ids().any(|own| own.eq_ignore_ascii_case(id)))
+        })
+    }
+
     pub fn cve(&self) -> Option<&str> {
         self.all_ids().find(|id| id.starts_with("CVE-"))
     }
@@ -165,6 +173,13 @@ pub struct Update {
     pub published: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Introduced {
+    pub id: String,
+    pub severity: Severity,
+    pub url: String,
+}
+
 /// An upgrade that gets rid of known vulnerabilities.
 #[derive(Debug, Clone, Serialize)]
 pub struct SecurityUpdate {
@@ -175,6 +190,12 @@ pub struct SecurityUpdate {
     pub level: Level,
     pub severity: Severity,
     pub fixes: Vec<String>,
+    /// Known vulnerabilities that this version has and the one in use does not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub introduces: Vec<Introduced>,
+    /// A source failed, so `introduces` may be incomplete.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked: bool,
     /// The release, or an advisory about the fix if it is not published.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -380,6 +401,9 @@ pub struct Action {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     pub fixes: Vec<Fixed>,
+    /// Known vulnerabilities in the new versions that the old ones do not have.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub new_vulnerabilities: Vec<Fixed>,
     pub known_exploited: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,

@@ -32,6 +32,7 @@ described under [Webhook](notifications.md#webhook). The useful ones for triage:
 | Field | Use it for |
 | --- | --- |
 | `actions` | One task each: `title`, `level`, `files`, `command`, and everything it `fixes` |
+| `actions[].new_vulnerabilities` | The new version has a problem of its own: look before you upgrade |
 | `findings[].kind` | `unpatched` needs a workaround, not an upgrade |
 | `vulnerability.known_exploited`, `epss`, `cvss_score` | What to do first |
 | `vulnerability.confidence` | `possible` means: check the advisory before doing anything |

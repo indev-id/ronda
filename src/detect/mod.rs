@@ -8,6 +8,7 @@ pub mod graph;
 mod javascript;
 mod jvm;
 mod other;
+mod private;
 mod python;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -88,6 +89,11 @@ pub fn is_relevant(path: &str) -> bool {
 }
 
 pub fn detect(files: &Files) -> Detection {
+    detect_with(files, &[])
+}
+
+/// What `private` covers is listed as skipped, like what is recognised as private.
+pub fn detect_with(files: &Files, private: &[String]) -> Detection {
     let mut collector = Collector::default();
     for (path, text) in files {
         let result = javascript::read(files, path, text, &mut collector)
@@ -101,7 +107,8 @@ pub fn detect(files: &Files) -> Detection {
                 .push(format!("{path} cannot be read: {error:#}"));
         }
     }
-    collector.finish()
+    let rules = private.iter().cloned().chain(private::scopes(files));
+    collector.finish(&rules.collect::<Vec<_>>())
 }
 
 /// Directory and file name; the directory is empty at the top.
@@ -146,6 +153,7 @@ struct Collector {
     found: HashMap<(Source, String), Found>,
     skipped: BTreeMap<(String, String), BTreeSet<String>>,
     graphs: BTreeMap<String, Graph>,
+    origins: private::Origins,
     problems: Vec<String>,
 }
 
@@ -196,6 +204,39 @@ impl Collector {
         }
     }
 
+    /// Remembers the registry that a package was installed from.
+    fn origin(&mut self, file: &str, registry: Registry, name: &str, url: &str) {
+        self.origins.add(file, registry, name, url);
+    }
+
+    /// Takes out what must not be looked up anywhere.
+    fn hide_private(&mut self, rules: &[String]) {
+        let known = self.origins.private();
+        let is_private = |source: &Source| {
+            let by_origin = matches!(source, Source::Package(p)
+                if known.iter().any(|(registry, name)| *registry == p.registry
+                    && name.eq_ignore_ascii_case(&p.name)));
+            let text = source.to_string();
+            by_origin || rules.iter().any(|rule| private::matches(rule, &text))
+        };
+        let (hidden, found) = std::mem::take(&mut self.found)
+            .into_iter()
+            .partition::<HashMap<_, _>, _>(|((source, _), _)| is_private(source));
+        self.found = found;
+        for ((source, _), package) in hidden {
+            let name = source.default_name();
+            for file in &package.files {
+                self.skip(file, name, "private, so not looked up");
+                if let Some(graph) = self.graphs.get_mut(file) {
+                    let names = graph.nodes.keys().map(|(name, _)| name);
+                    let same = names.filter(|n| n.eq_ignore_ascii_case(name)).cloned();
+                    let same = same.collect::<Vec<_>>();
+                    graph.private.extend(same);
+                }
+            }
+        }
+    }
+
     fn repo(&mut self, file: &str, repo: &str, version: &str) {
         match repo.parse::<Repo>() {
             Ok(repo) => self.add(file, Source::Repo(repo), version, true, false),
@@ -233,7 +274,8 @@ impl Collector {
             .insert(name.to_owned());
     }
 
-    fn finish(self) -> Detection {
+    fn finish(mut self, private: &[String]) -> Detection {
+        self.hide_private(private);
         let mut found = self.found.into_values().collect::<Vec<_>>();
         merge_runtimes(&mut found);
         found.sort_by_cached_key(|f| (!f.direct, f.source.to_string(), f.version.clone()));

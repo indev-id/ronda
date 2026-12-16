@@ -26,6 +26,7 @@ Ronda tells you early: which CVE hits you, how bad it is, and which upgrade fixe
 
 - **CVEs that hit you**, worst first, with links
 - **The upgrade that fixes them**, even a major one
+- **Upgrades that are checked too**: a new version with its own CVE is skipped, or you get a warning
 - **No patch yet?** An alert now, and another when the patch is out
 - **What's coming**: new versions and end-of-life dates
 
@@ -134,6 +135,12 @@ and [more](docs/notifications.md)
 **Want AI to pick it up from here?** Optional: send the findings to any HTTP address and
 let your own automation sort them, create tasks or open a pull request.
 [Here's how](docs/automation.md), with a script to start from.
+
+## What leaves your computer
+
+Only names and versions of public packages, and CVE numbers, to look them up. Never your
+code, and there is no telemetry. Packages from your own registry are left out; add the rest with
+`private_packages: ["@company/*"]`. [Details](docs/how-it-works.md#what-leaves-your-computer)
 
 ## "Isn't that just Dependabot?"
 

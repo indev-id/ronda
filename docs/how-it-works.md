@@ -14,8 +14,24 @@
 | [EPSS](https://www.first.org/epss/) | Probability of exploitation within 30 days | Every CVE |
 | [endoflife.date](https://endoflife.date) | Support dates | Components with an `eol` |
 
-All are public interfaces; nothing is scraped from web pages. The services learn
-which products and versions you ask about, and nothing else.
+All are public interfaces; nothing is scraped from web pages.
+
+## What leaves your computer
+
+Names and versions of packages, and the numbers of the CVEs found, to the services
+above. Never your code, file names or project names. Reports only go to the channels
+that you set up, and there is no telemetry.
+
+Private packages are left out: nobody is asked about a package that
+
+- comes from a registry of your own, according to the lock file,
+- belongs to a scope with its own registry in `.npmrc` or `.yarnrc.yml`, or
+- matches [`private_packages`](configuration.md#private-packages).
+
+Reports list them as "private, so not looked up". Ronda cannot recognise a private
+package if the files do not show where it is from: in Go, Maven, Gradle and NuGet
+projects, in `requirements.txt`, and if one proxy serves public and private packages
+alike. Use `private_packages` for those.
 
 ## From repositories to components
 
@@ -52,7 +68,8 @@ that pulls it in. `go.mod`, Gradle and Pipenv lock files do not say what pulls a
 package in.
 
 The advice is calculated, not tried. Run your tests, then scan again: a new version
-can bring new packages with their own issues.
+can bring new packages with their own issues, or break your application. Do not deploy
+it without testing.
 
 ## No patch yet
 
@@ -119,9 +136,13 @@ recommended upgrade, but they do count for `--fail-on`.
 For every size of upgrade Ronda looks for the version that fixes the most. A line
 appears only if it fixes more than the smaller upgrade before it, so you can take
 the patch release today and plan the major one. Every recommendation is checked
-against the ranges of all vulnerabilities found for your version. Vulnerabilities
-that were introduced after your version are not considered; run
-`ronda check SOURCE@NEW_VERSION` before you upgrade.
+against the ranges of all vulnerabilities found for your version.
+
+The new version is then looked up as well. If it has a known vulnerability that yours
+does not have, Ronda goes on to the next version without one. If there is none, or if
+other packages do not allow it, the advice says "Brings new vulnerabilities". This
+covers every package that the advice changes. Plain new versions, listed without a
+vulnerability to fix, are not looked up; run `ronda check SOURCE@NEW_VERSION` for them.
 
 "Not published here" means that the fixed version is not among the public
 releases. Some vendors give late fixes only to paying customers.
@@ -152,9 +173,32 @@ ever presented as "no vulnerabilities" after a failed check.
   is still reported; use `ignore` for those.
 - Development packages are left out by default, and what only they pull in as well.
 - Container images are checked as the product they ship, not layer by layer. Use
-  an image scanner for operating-system packages.
+  an image scanner such as [Trivy](https://trivy.dev) for operating-system packages.
 - Distribution packages (`7.0.15-1~deb12u1`) contain backported fixes that upstream
-  version numbers do not show, which leads to false alarms.
+  version numbers do not show, which leads to false alarms. Ronda says so when a
+  version looks like one.
 - Some projects split themselves into packages. `gem:rails` does not include
   findings for `gem:actionpack`; list the ones you care about.
+- A repository shows what should run, not what does. Put versions that differ in
+  production into a `stack`.
 - A new vulnerability appears once a database has published it with version data.
+
+## Compared with other scanners
+
+Checked on 17 December 2026 with the lock file of
+[OWASP NodeGoat](https://github.com/OWASP/NodeGoat), about 1,090 packages, and eight old
+Python packages:
+
+| | Vulnerable package and CVE pairs |
+| --- | --- |
+| Ronda | 517 |
+| OSV-Scanner | 520 |
+| Trivy | 523 |
+
+- Ronda found everything that OSV-Scanner found in the files. The other 3 are in packages
+  that the files do not mention; OSV-Scanner works those out itself.
+- Trivy has 13 that Ronda does not: old advisories for Node.js packages without a CVE.
+  Ronda has 7 that Trivy does not.
+
+This is one test, not a benchmark: OSV-Scanner uses the same database as Ronda, so they
+should agree.

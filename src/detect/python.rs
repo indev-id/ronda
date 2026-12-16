@@ -227,8 +227,15 @@ fn grouped_lock(path: &str, lock: &toml::Table, direct: &HashSet<String>, out: &
         let dev = text(package, "category") == Some("dev")
             || (!groups.is_empty() && !groups.iter().any(|g| matches!(*g, "main" | "default")));
         let name = normalize(name);
+        let url = package.get("source").and_then(|s| text(s, "url"));
         // Without a manifest nothing tells them apart.
         let direct = direct.is_empty() || direct.contains(&name);
+        out.origin(
+            path,
+            Registry::PyPi,
+            &name,
+            url.unwrap_or("https://pypi.org"),
+        );
         out.package(path, Registry::PyPi, &name, version, direct, dev);
         // Poetry writes a table, PDM a list of requirements.
         match package.get("dependencies") {
@@ -290,6 +297,10 @@ fn uv(path: &str, lock: &toml::Table, out: &mut Collector) {
     out.graph(path, Manager::Uv);
     for package in packages(lock).filter(|p| !is_local(p)) {
         if let (Some(name), Some(version)) = (text(package, "name"), text(package, "version")) {
+            let url = package.get("source").and_then(|s| text(s, "registry"));
+            if let Some(url) = url {
+                out.origin(path, Registry::PyPi, name, url);
+            }
             let direct = production.contains(name) || development.contains(name);
             out.package(
                 path,

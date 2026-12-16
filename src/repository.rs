@@ -93,7 +93,7 @@ fn inspect(
     files: &Files,
     report: &mut RepositoryReport,
 ) -> Vec<Component> {
-    let detection = detect::detect(files);
+    let detection = detect::detect_with(files, &repository.settings.private_packages);
     report.problems.extend(detection.problems);
     report.skipped = detection.skipped;
     report.graphs = detection.graphs;

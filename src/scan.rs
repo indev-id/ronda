@@ -14,8 +14,8 @@ use crate::config::{Component, Repository, Settings};
 use crate::event::plural;
 use crate::http::{Http, HttpError, Throttle};
 use crate::model::{
-    ComponentReport, Confidence, Eol, Release, Report, RepositoryReport, Skipped, SourceError,
-    Vulnerability, with_version,
+    ComponentReport, Confidence, Eol, Introduced, Release, Report, RepositoryReport,
+    SecurityUpdate, Skipped, SourceError, Vulnerability, with_version,
 };
 use crate::package::{Repo, Source};
 use crate::plan::{self, Planner};
@@ -23,6 +23,9 @@ use crate::repository;
 use crate::sources::osv::{Target, Verdict};
 use crate::sources::{Endpoints, enrich, eol, git, github, nvd, osv, registry};
 use crate::version::Version;
+
+/// More than this many versions in a row with new problems are not worth the wait.
+const MAX_TARGET_ROUNDS: usize = 5;
 
 pub struct Scanner {
     http: Http,
@@ -140,9 +143,14 @@ impl Scanner {
         }
         analysis::sort_components(&mut reports);
         plan::trace(&mut reports, &repositories);
-        let actions = Planner::new(&self.http, &self.endpoints, self.settings.concurrency)
-            .plan(&reports, &repositories)
-            .await;
+        let actions = Planner::new(
+            &self.http,
+            &self.endpoints,
+            self.settings.concurrency,
+            &repositories,
+        )
+        .plan(&reports, &repositories)
+        .await;
         Report {
             ronda_version: env!("CARGO_PKG_VERSION"),
             generated_at: now,
@@ -249,7 +257,9 @@ impl Scanner {
         );
         found.retain(|v| v.severity.passes(component.min_severity));
         analysis::confirm_open_ended(current, &mut found, &releases);
-        let security_updates = analysis::resolve_fixes(current, &mut found, &releases);
+        let security_updates = self
+            .security_updates(component, &mut found, &releases, &errors, today)
+            .await;
 
         let mut notes = vulnerabilities.notes;
         // Lock files have no typos; such versions are deprecated or withdrawn.
@@ -262,6 +272,13 @@ impl Scanner {
             notes.push(format!(
                 "version {current} was not found among the published versions; check it for typos"
             ));
+        }
+        if !found.is_empty() && is_distribution_build(current.as_str()) {
+            notes.push(
+                "this looks like a build of a Linux distribution, which often fixes vulnerabilities \
+                 without a new version number; check its security tracker"
+                    .into(),
+            );
         }
         if !component.has_vulnerability_source() && !component.limited_coverage {
             notes.push(
@@ -288,6 +305,80 @@ impl Scanner {
             pulled_in_by: Vec::new(),
             not_public,
         }
+    }
+
+    /// Upgrades that fix what was found, and what is wrong with those versions.
+    ///
+    /// A version that brings something new is replaced by the next one without it, if
+    /// there is one, and that version is then looked at in turn.
+    async fn security_updates(
+        &self,
+        component: &Component,
+        found: &mut [Vulnerability],
+        releases: &[Release],
+        errors: &[SourceError],
+        today: NaiveDate,
+    ) -> Vec<SecurityUpdate> {
+        // What just failed is not worth the same wait for every version.
+        let failed = |source| errors.iter().any(|e| e.source == source);
+        let (no_github, no_nvd) = (failed("github"), failed("nvd"));
+        let current = &component.version;
+        let mut later: Vec<Vulnerability> = Vec::new();
+        let mut checked: HashMap<String, (Vec<Introduced>, bool)> = HashMap::new();
+        let mut updates = analysis::resolve_fixes(current, found, &later, releases);
+        for _ in 0..MAX_TARGET_ROUNDS {
+            let mut learned = false;
+            for update in &updates {
+                if checked.contains_key(update.version.as_str()) {
+                    continue;
+                }
+                let mut candidate = component.clone();
+                candidate.version = update.version.clone();
+                if no_github {
+                    candidate.upstream = None;
+                }
+                if no_nvd {
+                    candidate.cpe = None;
+                }
+                let outcome = self.vulnerabilities(&candidate).await;
+                let (mut new, _) = analysis::apply_ignores(
+                    analysis::merge(outcome.value),
+                    &component.ignore,
+                    today,
+                );
+                new.retain(|v| {
+                    v.confidence == Confidence::Confirmed
+                        && v.severity.passes(component.min_severity)
+                        && !v.is_one_of(found)
+                });
+                analysis::sort_by_urgency(&mut new);
+                let introduces = new.iter().map(|v| Introduced {
+                    id: v.id.clone(),
+                    severity: v.severity,
+                    url: v.url.clone(),
+                });
+                let unchecked = no_github || no_nvd || !outcome.errors.is_empty();
+                let result = (introduces.collect(), unchecked);
+                checked.insert(update.version.as_str().to_owned(), result);
+                new.retain(|v| !v.is_one_of(&later));
+                learned |= !new.is_empty();
+                later.extend(new);
+            }
+            if !learned {
+                break;
+            }
+            updates = analysis::resolve_fixes(current, found, &later, releases);
+        }
+        for update in &mut updates {
+            match checked.remove(update.version.as_str()) {
+                Some((introduces, unchecked)) => {
+                    update.introduces = introduces;
+                    update.unchecked = unchecked;
+                }
+                None => update.unchecked = true,
+            }
+        }
+        updates
     }
 
     async fn releases(&self, component: &Component) -> Outcome<Vec<Release>> {
@@ -502,6 +593,17 @@ fn manual_check_url(component: &Component, source: &str) -> String {
         ("osv", ..) => "https://osv.dev/list".into(),
         _ => component.source.url(),
     }
+}
+
+/// Versions such as `7.0.15-1~deb12u1`, `1.1.1k-7.el8_6` and `3.0.2-0ubuntu1.10`.
+fn is_distribution_build(version: &str) -> bool {
+    let version = version.to_ascii_lowercase();
+    ["~deb", "+deb", "ubuntu", ".el", ".fc", ".amzn"]
+        .iter()
+        .any(|mark| {
+            let rest = version.split_once(mark).map(|(_, rest)| rest);
+            rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
 }
 
 fn advisories_key(repo: &Repo) -> String {

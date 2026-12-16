@@ -1182,6 +1182,14 @@
           "$ref": "#/$defs/Severity",
           "default": "low"
         },
+        "private_packages": {
+          "description": "Packages that must not be looked up anywhere, e.g. `@company/*`. Applies to\nwhat is found in `repositories`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
         "remind_after_days": {
           "description": "Send unresolved findings again after this many days. Off by default.",
           "type": [

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use tokio::sync::{Mutex, OnceCell};
 
+use crate::analysis::merge;
 use crate::detect::graph::{Graph, Node};
 use crate::event::plural;
 use crate::http::Http;
@@ -23,6 +24,7 @@ use crate::model::{
 };
 use crate::npm_range;
 use crate::sources::Endpoints;
+use crate::sources::osv::{self, Target};
 use crate::sources::registry::{self, Manifest};
 use crate::version::{Level, Version};
 
@@ -112,7 +114,7 @@ fn is_breaking(from: &Version, to: &Version) -> bool {
 }
 
 /// How good an upgrade is, what it is, and what it takes.
-type Choice<'a> = ((bool, usize, bool, usize), &'a SecurityUpdate, Vec<Step>);
+type Choice<'a> = ((bool, i64, bool, i64), &'a SecurityUpdate, Vec<Step>);
 
 /// What has to be done in one lock file, or in no lock file, for one component.
 struct Proposal {
@@ -132,15 +134,27 @@ pub struct Planner<'a> {
     concurrency: usize,
     /// Asked once per package; nothing if the registry does not answer.
     manifests: Mutex<HashMap<String, Arc<OnceCell<Manifests>>>>,
+    /// Never asked about.
+    private: HashSet<String>,
 }
 
 impl<'a> Planner<'a> {
-    pub fn new(http: &'a Http, endpoints: &'a Endpoints, concurrency: usize) -> Self {
+    pub fn new(
+        http: &'a Http,
+        endpoints: &'a Endpoints,
+        concurrency: usize,
+        repositories: &[RepositoryReport],
+    ) -> Self {
         Self {
             http,
             endpoints,
             concurrency,
             manifests: Mutex::new(HashMap::new()),
+            private: repositories
+                .iter()
+                .flat_map(|r| &r.graphs)
+                .flat_map(|g| g.private.iter().cloned())
+                .collect(),
         }
     }
 
@@ -190,6 +204,7 @@ impl<'a> Planner<'a> {
             let graph = &repository.graphs[g];
             for mut action in self.merge(graph, components, proposals).await {
                 action.project = Some(repository.project.clone());
+                self.check_targets(graph, &mut action).await;
                 actions.push(action);
             }
         }
@@ -238,7 +253,16 @@ impl<'a> Planner<'a> {
                 .iter()
                 .filter(|v| v.severity >= Severity::High && update.fixes.contains(&v.id))
                 .count();
-            let rank = (cost < 3, serious, cost < 2, update.fixes.len());
+            // What an upgrade brings counts against it.
+            let new = &update.introduces;
+            let new_serious = new.iter().filter(|v| v.severity >= Severity::High).count();
+            let balance = |fixed: usize, new: usize| fixed as i64 - new as i64;
+            let rank = (
+                cost < 3,
+                balance(serious, new_serious),
+                cost < 2,
+                balance(update.fixes.len(), new.len()),
+            );
             if best.as_ref().is_none_or(|(known, ..)| rank > *known) {
                 best = Some((rank, update, steps));
             }
@@ -396,7 +420,59 @@ impl<'a> Planner<'a> {
         steps
     }
 
+    /// Says when a version that is recommended has vulnerabilities of its own. The
+    /// package to move is often not the vulnerable one, so nobody looked at it yet.
+    async fn check_targets(&self, graph: &Graph, action: &mut Action) {
+        let registry = commands::registry(graph.manager).as_str();
+        let changes = action
+            .changes
+            .iter()
+            .filter(|c| !self.private.contains(&c.name));
+        let checked = futures::stream::iter(changes)
+            .map(|change| async move {
+                let found = self.new_in(registry, change).await;
+                (with_version(&change.name, &change.to), found)
+            })
+            .buffered(self.concurrency)
+            .collect::<Vec<_>>()
+            .await;
+        let mut failed = Vec::new();
+        for (name, found) in checked {
+            match found {
+                Some(found) => action.new_vulnerabilities.extend(found),
+                None => failed.push(name),
+            }
+        }
+        warn_about(action, &failed);
+    }
+
+    /// Nothing if OSV could not be asked.
+    async fn new_in(&self, registry: &str, change: &Change) -> Option<Vec<Fixed>> {
+        let package = format!("{registry}:{}", change.name).parse().ok()?;
+        let target = Target::Package(&package);
+        let ask = async |version: &str| {
+            let version = Version::parse(version)?;
+            let found = osv::query(self.http, self.endpoints, target, &version).await;
+            found.ok()
+        };
+        let found = ask(&change.to).await?;
+        if found.is_empty() {
+            return Some(Vec::new());
+        }
+        let known = ask(&change.from).await?;
+        let found = merge(found).into_iter().filter(|v| !v.is_one_of(&known));
+        let fixed = found.map(|v| Fixed {
+            component: change.name.clone(),
+            id: v.id,
+            severity: v.severity,
+        });
+        Some(fixed.collect())
+    }
+
     async fn manifests(&self, name: &str) -> Manifests {
+        if self.private.contains(name) {
+            return None;
+        }
         let cell = {
             let mut known = self.manifests.lock().await;
             Arc::clone(known.entry(name.to_owned()).or_default())
@@ -600,6 +676,30 @@ impl<'a> Planner<'a> {
     }
 }
 
+/// Puts the warning first, where messages look for the most important note.
+fn warn_about(action: &mut Action, unchecked: &[String]) {
+    action
+        .new_vulnerabilities
+        .sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.cmp(b)));
+    action.new_vulnerabilities.dedup();
+    if !unchecked.is_empty() {
+        let note = format!(
+            "Could not check {} for new vulnerabilities",
+            shorten(unchecked)
+        );
+        action.notes.insert(0, note);
+    }
+    if !action.new_vulnerabilities.is_empty() {
+        let names = action
+            .new_vulnerabilities
+            .iter()
+            .map(|v| format!("{} in {} ({})", v.id, v.component, v.severity.as_str()))
+            .collect::<Vec<_>>();
+        let note = format!("Brings new vulnerabilities: {}", shorten(&names));
+        action.notes.insert(0, note);
+    }
+}
+
 fn versions(manifests: &[Manifest], test: impl Fn(&Version) -> bool) -> Vec<Version> {
     let recommended = manifests.iter().filter(|m| m.recommended);
     let versions = recommended.map(|m| &m.version).filter(|v| test(v));
@@ -706,6 +806,7 @@ impl Draft {
                 .to_owned(),
             command,
             fixes: self.fixes,
+            new_vulnerabilities: Vec::new(),
             known_exploited: self.exploited,
             notes: partly
                 .into_iter()
@@ -757,6 +858,7 @@ fn proposal(
         .security_updates
         .iter()
         .filter(|u| u.published && u.level < update.level)
+        .filter(|u| u.fixes.len() < update.fixes.len())
         .max_by_key(|u| u.fixes.len());
     if let Some(smaller) = smaller {
         notes.push(format!(
@@ -809,7 +911,8 @@ fn by_hand(component: &ComponentReport, proposal: Proposal) -> Action {
         let date = eol.date.map_or(String::new(), |d| format!(" on {d}"));
         notes.push(format!("Support for {} ended{date}", eol.cycle));
     }
-    Action {
+    let chosen = component.security_updates.iter().find(|u| u.version == to);
+    let mut action = Action {
         kind: ActionKind::Upgrade,
         project: component.project.clone(),
         title: format!("Upgrade {} {} → {to}", component.name, component.current),
@@ -823,9 +926,21 @@ fn by_hand(component: &ComponentReport, proposal: Proposal) -> Action {
         directory: String::new(),
         command: None,
         fixes: proposal.fixes,
+        new_vulnerabilities: chosen.map_or(Vec::new(), |update| {
+            let found = update.introduces.iter().map(|v| Fixed {
+                component: component.name.clone(),
+                id: v.id.clone(),
+                severity: v.severity,
+            });
+            found.collect()
+        }),
         known_exploited: proposal.exploited,
         notes,
-    }
+    };
+    let unchecked = chosen.is_some_and(|update| update.unchecked);
+    let unchecked = unchecked.then(|| format!("{} {to}", component.name));
+    warn_about(&mut action, unchecked.as_slice());
+    action
 }
 
 /// Software without support needs a plan even before something is found in it.
@@ -859,6 +974,7 @@ fn end_of_life(component: &ComponentReport) -> Option<Action> {
         directory: String::new(),
         command: None,
         fixes: Vec::new(),
+        new_vulnerabilities: Vec::new(),
         known_exploited: false,
         notes: vec![format!("Support for {} ended{date}", eol.cycle)],
     })

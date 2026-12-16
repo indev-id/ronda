@@ -977,3 +977,174 @@ async fn unpatched_vulnerabilities_are_followed_up() {
     );
     assert!(told(&fixed, &mut state).await.is_empty());
 }
+
+/// Answers like OSV: `affected` says which versions of which package have what.
+async fn osv(server: &MockServer, affected: &'static [(&str, &str, &str, &str)]) {
+    let find = move |query: &Value| {
+        let name = query["package"]["name"].as_str().unwrap_or_default();
+        let version = query["version"].as_str().unwrap_or_default();
+        affected
+            .iter()
+            .filter(|(package, _, introduced, fixed)| {
+                // Single digits only, so text order is good enough.
+                *package == name && *introduced <= version && version < *fixed
+            })
+            .map(|(package, id, introduced, fixed)| {
+                json!({"id": id, "summary": "Bad", "database_specific": {"severity": "HIGH"},
+                "affected": [{"package": {"ecosystem": "npm", "name": package}, "ranges": [
+                    {"type": "SEMVER", "events": [{"introduced": introduced}, {"fixed": fixed}]}
+                ]}]})
+            })
+            .collect::<Vec<_>>()
+    };
+    Mock::given(path("/v1/query"))
+        .respond_with(move |request: &wiremock::Request| {
+            let query = request.body_json::<Value>().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({"vulns": find(&query)}))
+        })
+        .mount(server)
+        .await;
+    Mock::given(path("/v1/querybatch"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = request.body_json::<Value>().unwrap();
+            let queries = body["queries"].as_array().unwrap();
+            let results = queries.iter().map(|q| json!({"vulns": find(q)}));
+            let results = results.collect::<Vec<_>>();
+            ResponseTemplate::new(200).set_body_json(json!({"results": results}))
+        })
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn recommended_versions_are_checked_too() {
+    let server = MockServer::start().await;
+    let versions = json!({"versions":
+        {"1.0.0": {}, "1.1.0": {}, "1.2.0": {}, "1.3.0": {}, "2.0.0": {}}});
+    get(&server, "/lib", versions).await;
+    osv(
+        &server,
+        &[
+            ("lib", "GHSA-old", "1.0.0", "1.1.0"),
+            // The first fixed version has a problem of its own, and so has the next.
+            ("lib", "GHSA-new", "1.1.0", "1.2.0"),
+            ("lib", "GHSA-newer", "1.2.0", "1.3.0"),
+        ],
+    )
+    .await;
+    let yaml = "version: 1\nstack: [{package: npm:lib, version: 1.0.0}]";
+    let report = scan(&server, yaml).await;
+    let update = &report.components[0].security_updates[0];
+    assert_eq!(update.version.to_string(), "1.3.0");
+    assert!(update.introduces.is_empty() && !update.unchecked);
+    // What is wrong with other versions is no finding about this one.
+    assert_eq!(report.components[0].vulnerabilities.len(), 1);
+    assert!(report.actions[0].new_vulnerabilities.is_empty());
+}
+
+#[tokio::test]
+async fn a_bigger_step_without_new_problems_is_better() {
+    let server = MockServer::start().await;
+    let versions = json!({"versions": {"1.0.0": {}, "1.0.1": {}, "1.1.0": {}}});
+    get(&server, "/lib", versions).await;
+    osv(
+        &server,
+        &[
+            ("lib", "GHSA-old", "1.0.0", "1.0.1"),
+            ("lib", "GHSA-new", "1.0.1", "1.1.0"),
+        ],
+    )
+    .await;
+    let yaml = "version: 1\nstack: [{package: npm:lib, version: 1.0.0}]";
+    let report = scan(&server, yaml).await;
+    let updates = &report.components[0].security_updates;
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0].introduces[0].id, "GHSA-new");
+    assert!(updates[1].introduces.is_empty());
+    assert_eq!(report.actions[0].title, "Upgrade lib 1.0.0 → 1.1.0");
+    assert!(report.actions[0].notes.is_empty());
+}
+
+#[tokio::test]
+async fn says_when_every_fix_brings_something_new() {
+    let server = MockServer::start().await;
+    let versions = json!({"versions": {"1.0.0": {}, "1.1.0": {}}});
+    get(&server, "/lib", versions).await;
+    osv(
+        &server,
+        &[
+            ("lib", "GHSA-old", "1.0.0", "1.1.0"),
+            ("lib", "GHSA-new", "1.1.0", "9.0.0"),
+        ],
+    )
+    .await;
+    let yaml = "version: 1\nstack: [{package: npm:lib, version: 1.0.0}]";
+    let report = scan(&server, yaml).await;
+    let text = anstream::adapter::strip_str(&render::terminal(&report, false)).to_string();
+    let action = &report.actions[0];
+    assert!(
+        !action.new_vulnerabilities.is_empty() || !text.contains("GHSA-new"),
+        "{text}"
+    );
+    let update = &report.components[0].security_updates[0];
+    if update.version.to_string() == "1.1.0" {
+        assert_eq!(update.introduces[0].id, "GHSA-new");
+        assert!(action.notes[0].contains("GHSA-new in lib (high)"), "{text}");
+        assert!(
+            text.contains("brings new vulnerabilities: GHSA-new"),
+            "{text}"
+        );
+    } else {
+        panic!("{} is not published", update.version);
+    }
+}
+
+#[tokio::test]
+async fn private_names_stay_here() {
+    let server = MockServer::start().await;
+    let needs = |name: &str| json!({"dependencies": {name: "^1.0.0"}});
+    let top = json!({"versions": {"1.0.0": {}, "1.1.0": {}}});
+    get(&server, "/deep", top).await;
+    get(
+        &server,
+        "/top",
+        json!({"versions": {"1.0.0": needs("deep"), "2.0.0": {}}}),
+    )
+    .await;
+    osv(
+        &server,
+        &[
+            ("deep", "GHSA-deep", "1.0.0", "1.1.0"),
+            ("@company/ui", "GHSA-leak", "0.0.0", "9.0.0"),
+            ("billing-internal", "GHSA-leak", "0.0.0", "9.0.0"),
+        ],
+    )
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    let lock = r#"{"lockfileVersion": 3, "packages": {
+        "": {"dependencies": {"@company/ui": "1", "billing-internal": "1", "top": "1"}},
+        "node_modules/top": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/top.tgz"},
+        "node_modules/@company/ui": {"version": "1.0.0", "resolved": "https://npm.company.test/ui.tgz",
+            "dependencies": {"deep": "^1.0.0"}},
+        "node_modules/billing-internal": {"version": "1.0.0", "dependencies": {"deep": "^1.0.0"}},
+        "node_modules/deep": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/deep.tgz"}
+    }}"#;
+    std::fs::write(folder.path().join("package-lock.json"), lock).unwrap();
+    let path = serde_json::to_string(folder.path()).unwrap();
+    let yaml = format!(
+        "version: 1\nsettings: {{private_packages: ['*-internal']}}\nrepositories: [{{name: app, path: {path}}}]"
+    );
+    let report = scan(&server, &yaml).await;
+    for request in server.received_requests().await.unwrap() {
+        let sent = format!("{} {}", request.url, String::from_utf8_lossy(&request.body));
+        assert!(
+            !sent.contains("company") && !sent.contains("internal"),
+            "{sent}"
+        );
+    }
+    // They are listed, and public packages that they pull in are still checked.
+    let skipped = &report.repositories[0].skipped[0];
+    assert_eq!(skipped.names, ["@company/ui", "billing-internal"]);
+    assert_eq!(report.components[0].name, "deep");
+    assert_eq!(report.actions[0].fixes[0].id, "GHSA-deep");
+}

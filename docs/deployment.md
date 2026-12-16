@@ -9,6 +9,16 @@ Keep the state file. Without it every current finding is sent again. Saved answe
 from GitHub and NVD are in the `cache` directory next to it, which can be deleted
 at any time.
 
+## Verify a download
+
+From the release after 0.1.0, every program and the image on GitHub's registry have a
+signed proof that they were built by this repository. Check it with the
+[GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify ronda-x86_64-unknown-linux-musl.tar.gz --repo indev-id/ronda
+```
+
 ## Docker Compose
 
 The [docker-compose.yml](../docker-compose.yml) in this repository expects

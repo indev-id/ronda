@@ -205,9 +205,26 @@ Self-managed GitLab, Gitea and Forgejo are recognized. Addresses must be reachab
 over `https://`; an SSH address is converted. The token is only sent to the host of
 the repository.
 
-Names and versions of all detected packages are sent to OSV and to the public
-registries, including the names of private packages. Use `exclude` if a name must
-not leave your network.
+### Private packages
+
+Names and versions of public packages are sent to OSV and to the public registries.
+Packages that the lock file gets from your own registry are recognised and never sent;
+[How it works](how-it-works.md#what-leaves-your-computer) says when that is not possible.
+Name the others yourself:
+
+```yaml
+version: 1
+settings:
+  private_packages:
+    - "@company/*"
+    - "com.company.*"
+    - "go:github.com/company/*"
+repositories:
+  - path: ../backend
+```
+
+`*` stands for anything. The part before the colon is optional. What you write into a
+`stack` yourself is always looked up.
 
 ## Projects
 
@@ -279,6 +296,7 @@ settings:
 | `concurrency` | 1 to 64 | `8` | Components scanned at the same time |
 | `state_file` | path | `.ronda/state.json` | Remembers what was sent; relative to the configuration file. Earlier findings are kept next to it in `state.history.json` |
 | `cache_hours` | 0 to 168 | `6` | Reuse answers from GitHub advisories and NVD for this long; `0` always asks again |
+| `private_packages` | list | `[]` | Packages that are never looked up, e.g. `@company/*`. See [Private packages](#private-packages) |
 | `github_token` | string | `$GITHUB_TOKEN` | Optional, recommended. Raises the GitHub limit from 60 to 5,000 requests per hour |
 
 Severities are `low`, `medium`, `high` and `critical`. Vulnerabilities without a
