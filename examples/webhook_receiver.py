@@ -11,21 +11,24 @@ import json
 import os
 import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 SECRET = os.environ["WEBHOOK_SECRET"].encode()
 HOST = os.environ.get("HOST", "127.0.0.1")
-TASKS = Path("tasks")
+TASKS = os.path.abspath("tasks")
 MAX_BODY = 20_000_000
 
 
 def create_task(name: str, text: str) -> None:
     # The same name for the same task, so a repeated delivery adds nothing.
-    TASKS.mkdir(exist_ok=True)
-    file = TASKS / (re.sub(r"[^A-Za-z0-9.]+", "-", name).strip("-")[:120] + ".md")
-    if not file.exists():
-        file.write_text(text, encoding="utf-8")
-        print("new task:", file)
+    name = re.sub(r"[^A-Za-z0-9.]+", "-", name).strip("-")[:120] + ".md"
+    path = os.path.abspath(os.path.join(TASKS, name))
+    if not path.startswith(TASKS + os.sep):
+        raise ValueError(f"outside the tasks folder: {name}")
+    os.makedirs(TASKS, exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        print("new task:", path)
 
 
 def handle(message: dict) -> None:
@@ -55,7 +58,7 @@ def handle(message: dict) -> None:
 class Receiver(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         length = int(self.headers.get("content-length", 0))
-        if length > MAX_BODY:
+        if not 0 <= length <= MAX_BODY:
             return self.answer(413)
         body = self.rfile.read(length)
         expected = "sha256=" + hmac.new(SECRET, body, hashlib.sha256).hexdigest()
