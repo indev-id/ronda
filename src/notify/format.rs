@@ -131,20 +131,29 @@ pub fn lines(digest: &Digest, markup: Markup) -> Vec<String> {
 }
 
 /// Splits the digest into messages of at most `limit` bytes, between lines.
+/// Every message after the first starts with a line naming Ronda, so none of
+/// them can be mistaken for a message from something else.
 pub fn chunks(digest: &Digest, markup: Markup, limit: usize) -> Vec<String> {
+    let header = markup.bold("Ronda, continued");
     let mut messages = Vec::new();
     let mut current = String::new();
     for line in lines(digest, markup) {
         if !current.is_empty() && current.len() + 1 + line.len() > limit {
             messages.push(std::mem::take(&mut current));
         }
+        if current.is_empty() {
+            // A message should not start with the blank line between components.
+            if line.is_empty() {
+                continue;
+            }
+            if !messages.is_empty() && header.len() + 1 + line.len() <= limit {
+                current.push_str(&header);
+            }
+        }
         if !current.is_empty() {
             current.push('\n');
         }
-        // A message should not start with the blank line between components.
-        if !(current.is_empty() && line.is_empty()) {
-            current.push_str(&line);
-        }
+        current.push_str(&line);
     }
     if !current.is_empty() {
         messages.push(current);
@@ -222,6 +231,13 @@ mod tests {
             messages
                 .iter()
                 .all(|m| m.len() <= 1000 && !m.starts_with('\n'))
+        );
+        // Every message says it comes from Ronda.
+        assert!(messages[0].starts_with("*Ronda: "));
+        assert!(
+            messages[1..]
+                .iter()
+                .all(|m| m.starts_with("*Ronda, continued*\n") && !m.contains("continued*\n\n"))
         );
         // Nothing without a patch is ever left out.
         assert_eq!(messages.concat().matches("CVE-").count(), 30);
