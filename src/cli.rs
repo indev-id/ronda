@@ -15,7 +15,7 @@ use crate::config::{
 use crate::event::plural;
 use crate::http::Http;
 use crate::model::{Report, Severity};
-use crate::notify::{self, Digest, Markup};
+use crate::notify::{self, Attachment, Digest, Markup};
 use crate::package::Source;
 use crate::scan::Scanner;
 use crate::sources::Endpoints;
@@ -528,7 +528,11 @@ async fn scan(path: &Path, args: &ScanArgs) -> Result<u8> {
         for (index, digest) in pending {
             let text = notify::chunks(&digest, Markup::Plain, usize::MAX).join("\n");
             let name = channels[index].name();
-            anstream::eprintln!("--- would send to {name}\n{text}\n");
+            let file = match notify::attaches_report(&channels[index].channel) {
+                true => ", with the report attached",
+                false => "",
+            };
+            anstream::eprintln!("--- would send to {name}{file}\n{text}\n");
         }
     } else if args.notify {
         let results = watch::notify_about(&loaded, &http, &report).await?;
@@ -546,6 +550,10 @@ async fn scan(path: &Path, args: &ScanArgs) -> Result<u8> {
                     delivered = false;
                     anstream::eprintln!("Could not notify {}: {error}", result.channel);
                 }
+            }
+            if let Some(error) = &result.report_error {
+                delivered = false;
+                anstream::eprintln!("{} did not get the report: {error}", result.channel);
             }
         }
     }
@@ -738,8 +746,14 @@ async fn test_notify(path: &Path, name: Option<&str>) -> Result<u8> {
     }
     for route in channels {
         let name = route.name();
-        match notify::send(&http, &route.channel, &Digest::test(), &report).await {
-            Ok(()) => anstream::println!("{name}: sent"),
+        let file = Attachment::test(&route.channel);
+        let digest = Digest::test();
+        match notify::send(&http, &route.channel, &digest, &report, file.as_ref()).await {
+            Ok(None) => anstream::println!("{name}: sent"),
+            Ok(Some(error)) => {
+                anstream::eprintln!("{name}: sent, but without the report: {error}");
+                code = 3;
+            }
             Err(error) => {
                 anstream::eprintln!("{name}: failed: {error:#}");
                 code = 3;

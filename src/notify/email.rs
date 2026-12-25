@@ -3,19 +3,20 @@
 use std::fmt::Write;
 
 use anyhow::{Context, Result};
-use lettre::message::{Mailbox, MultiPart};
+use lettre::message::header::ContentType;
+use lettre::message::{Attachment as Part, Mailbox, MultiPart};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-use super::Digest;
 use super::format::{Markup, lines};
 use super::message::{Block, Cell, blocks};
 use super::table::{grid, is_wide};
+use super::{Attachment, Digest};
 use crate::config::{Email, Encryption};
 use crate::model::Severity;
 
-pub async fn send(config: &Email, digest: &Digest) -> Result<()> {
-    let message = message(config, digest)?;
+pub async fn send(config: &Email, digest: &Digest, file: Option<&Attachment>) -> Result<()> {
+    let message = message(config, digest, file)?;
     transport(config)?
         .send(message)
         .await
@@ -23,7 +24,7 @@ pub async fn send(config: &Email, digest: &Digest) -> Result<()> {
     Ok(())
 }
 
-fn message(config: &Email, digest: &Digest) -> Result<Message> {
+fn message(config: &Email, digest: &Digest, file: Option<&Attachment>) -> Result<Message> {
     let mut builder = Message::builder()
         .from(config.from.parse::<Mailbox>().context("invalid `from`")?)
         .subject(&digest.title);
@@ -32,7 +33,16 @@ fn message(config: &Email, digest: &Digest) -> Result<Message> {
     }
     let html = html(digest);
     let plain = lines(digest, Markup::Plain).join("\n");
-    Ok(builder.multipart(MultiPart::alternative_plain_html(plain, html))?)
+    let text = MultiPart::alternative_plain_html(plain, html);
+    let parts = match file {
+        Some(file) => {
+            let kind = ContentType::parse("text/markdown; charset=utf-8")?;
+            let part = Part::new(file.name.clone()).body(file.text.clone(), kind);
+            MultiPart::mixed().multipart(text).singlepart(part)
+        }
+        None => text,
+    };
+    Ok(builder.multipart(parts)?)
 }
 
 const TEXT: &str = "#1f2933";
@@ -191,7 +201,21 @@ mod tests {
             &[],
             Utc::now(),
         );
-        let message = message(&config, &digest).unwrap();
+        let file = Attachment {
+            name: "ronda-report-2026-01-02.md".into(),
+            text: "# Ronda report\n".into(),
+        };
+        let with_file = message(&config, &digest, Some(&file)).unwrap();
+        let with_file = String::from_utf8(with_file.formatted()).unwrap();
+        for part in [
+            "multipart/mixed",
+            "multipart/alternative",
+            "Content-Disposition: attachment; filename=\"ronda-report-2026-01-02.md\"",
+            "# Ronda report",
+        ] {
+            assert!(with_file.contains(part), "{part} is not in {with_file}");
+        }
+        let message = message(&config, &digest, None).unwrap();
         assert_eq!(message.envelope().to().len(), 2);
         let text = String::from_utf8(message.formatted()).unwrap();
         assert!(text.contains("multipart/alternative"));

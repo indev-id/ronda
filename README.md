@@ -136,6 +136,10 @@ ronda watch
 
 Or let it start when you log in, with `ronda autostart`.
 
+Want the full report as a Markdown file with the message? Set
+[`attach_report: true`](docs/notifications.md#the-report-as-a-file) for email, Discord,
+Telegram or Slack.
+
 <details>
 <summary><b>Optional:</b> notifications on your own computer</summary>
 

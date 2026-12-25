@@ -1,5 +1,6 @@
 //! Delivers new findings to chat, email and webhooks.
 
+mod attachment;
 mod desktop;
 mod email;
 mod format;
@@ -23,6 +24,7 @@ use crate::model::{Action, ComponentReport, Report, Severity};
 use crate::render::markdown;
 use crate::state::State;
 
+pub use attachment::{Attachment, wanted as attaches_report};
 pub use format::{Markup, chunks};
 
 const TELEGRAM_API: &str = "https://api.telegram.org";
@@ -70,6 +72,8 @@ pub struct DeliveryResult {
     pub channel: String,
     pub sent: usize,
     pub error: Option<String>,
+    /// Why the message arrived without the report that belongs to it.
+    pub report_error: Option<String>,
 }
 
 /// Whether a finding is worth breaking the quiet time for.
@@ -145,12 +149,19 @@ pub async fn deliver(
             Channel::Desktop(_) => write_report(report_file, &markdown(report)),
             _ => Ok(()),
         };
+        let attachment = Attachment::new(&channels[index], report);
         let sent = match written {
-            Ok(()) => send(http, channel, &digest, report_file).await,
+            Ok(()) => send(http, channel, &digest, report_file, attachment.as_ref()).await,
             Err(error) => Err(error),
         };
+        let mut report_error = None;
         let error = match sent {
-            Ok(()) => {
+            // Without the file the findings still arrived, so they are not repeated.
+            Ok(problem) => {
+                if let Some(error) = &problem {
+                    tracing::error!(channel = %name, %error, "report not attached");
+                }
+                report_error = problem;
                 state.mark_sent(&name, &digest.findings, report.generated_at);
                 tracing::info!(channel = %name, findings = digest.findings.len(), "notified");
                 None
@@ -169,6 +180,7 @@ pub async fn deliver(
             },
             channel: name,
             error,
+            report_error,
         });
     }
     results
@@ -181,8 +193,29 @@ pub fn write_report(path: &Path, text: &str) -> Result<()> {
     std::fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// `report_file` is what a click on a desktop notification opens.
+/// Sends the message and then the file. Fails if the message did not arrive; returns
+/// what went wrong if only the file did not. `report_file` is what a click on a desktop
+/// notification opens.
 pub async fn send(
+    http: &Http,
+    channel: &Channel,
+    digest: &Digest,
+    report_file: &Path,
+    attachment: Option<&Attachment>,
+) -> Result<Option<String>> {
+    if let Channel::Email(config) = channel {
+        email::send(config, digest, attachment).await?;
+        return Ok(None);
+    }
+    send_message(http, channel, digest, report_file).await?;
+    let Some(attachment) = attachment else {
+        return Ok(None);
+    };
+    let uploaded = attachment::upload(http, &attachment::APIS, channel, attachment).await;
+    Ok(uploaded.err().map(|error| format!("{error:#}")))
+}
+
+async fn send_message(
     http: &Http,
     channel: &Channel,
     digest: &Digest,
@@ -191,7 +224,7 @@ pub async fn send(
     let post = |url: &str, body: Value| http.client().post(url).json(&body);
     let requests: Vec<RequestBuilder> = match channel {
         Channel::Desktop(_) => return desktop::send(digest, report_file).await,
-        Channel::Email(config) => return email::send(config, digest).await,
+        Channel::Email(config) => return email::send(config, digest, None).await,
         Channel::Webhook(config) => vec![webhook_request(http, config, digest)?],
         Channel::Telegram(config) => telegram_requests(http, TELEGRAM_API, config, digest),
         Channel::Slack(config) => return slack(http, config.webhook_url.expose(), digest).await,
@@ -367,7 +400,7 @@ mod tests {
                 "{{type: {kind}, webhook_url: '{}/{kind}'}}",
                 server.uri()
             ));
-            send(&http(), &channel, &digest(), Path::new("unused"))
+            send(&http(), &channel, &digest(), Path::new("unused"), None)
                 .await
                 .unwrap();
         }
@@ -394,7 +427,7 @@ mod tests {
             .mount(&server)
             .await;
         let channel = channel(&format!("{{type: slack, webhook_url: '{}'}}", server.uri()));
-        send(&http(), &channel, &digest(), Path::new("unused"))
+        send(&http(), &channel, &digest(), Path::new("unused"), None)
             .await
             .unwrap();
         let list = &server.received_requests().await.unwrap()[1];
@@ -415,7 +448,7 @@ mod tests {
             "{{type: webhook, url: '{}', secret: s3cret, headers: {{x-team: ops}}}}",
             server.uri()
         ));
-        send(&http(), &channel, &digest(), Path::new("unused"))
+        send(&http(), &channel, &digest(), Path::new("unused"), None)
             .await
             .unwrap();
         let request = &server.received_requests().await.unwrap()[0];
@@ -497,6 +530,117 @@ mod tests {
             repositories: Vec::new(),
             inventory: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// A report about the vulnerable `redis` in two projects.
+    fn two_projects() -> Report {
+        let component = |project: &str| -> ComponentReport {
+            ComponentReport {
+                project: Some(project.into()),
+                name: format!("redis-of-{project}"),
+                source: "docker:redis".into(),
+                url: String::new(),
+                current: crate::version::Version::parse("7.0.0").unwrap(),
+                latest: None,
+                updates: Vec::new(),
+                security_updates: Vec::new(),
+                vulnerabilities: Vec::new(),
+                ignored_vulnerabilities: 0,
+                eol: None,
+                limited_coverage: false,
+                errors: Vec::new(),
+                notes: Vec::new(),
+                files: Vec::new(),
+                indirect: false,
+                pulled_in_by: Vec::new(),
+                not_public: false,
+            }
+        };
+        let repository = |project: &str| crate::model::RepositoryReport {
+            name: format!("code-of-{project}"),
+            project: project.into(),
+            ..crate::model::RepositoryReport::default()
+        };
+        Report {
+            changes: Some(crate::model::Changes {
+                since: Some(Utc::now()),
+                first_scan_of: vec!["blog".into()],
+                ..crate::model::Changes::default()
+            }),
+            components: vec![component("shop"), component("blog")],
+            repositories: vec![repository("shop"), repository("blog")],
+            ..report()
+        }
+    }
+
+    #[test]
+    fn the_file_only_has_what_the_channel_is_about() {
+        let discord = "type: discord, webhook_url: 'https://example.com', attach_report: true";
+        let text = |project: Option<&str>, options: &str| {
+            let route = Route {
+                project: project.map(Into::into),
+                channel: channel(&format!("{{{discord}{options}}}")),
+            };
+            Attachment::new(&route, &two_projects()).unwrap().text
+        };
+        let all = text(None, "");
+        assert!(all.contains("shop") && all.contains("blog"), "{all}");
+        for only_shop in [
+            text(Some("shop"), ""),
+            text(None, ", projects: [shop]"),
+            text(None, ", components: [redis-of-shop]"),
+        ] {
+            assert!(only_shop.contains("redis-of-shop"), "{only_shop}");
+            assert!(!only_shop.contains("blog"), "{only_shop}");
+        }
+        let route = Route {
+            project: None,
+            channel: channel("{type: discord, webhook_url: 'https://example.com'}"),
+        };
+        assert!(Attachment::new(&route, &two_projects()).is_none());
+    }
+
+    #[tokio::test]
+    async fn findings_are_not_repeated_if_only_the_file_fails() {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::header(
+            "content-type",
+            "application/json",
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(413).set_body_string("too large"))
+            .with_priority(9)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let channels = [Route {
+            project: None,
+            channel: channel(&format!(
+                "{{type: discord, webhook_url: '{}', attach_report: true}}",
+                server.uri()
+            )),
+        }];
+        let events = [sample("redis", EventKind::Major, "8.0")];
+        let mut state = State::default();
+        let unused = Path::new("unused");
+        let results = deliver(
+            &http(),
+            &report(),
+            &events,
+            &channels,
+            &mut state,
+            None,
+            unused,
+        )
+        .await;
+        assert_eq!((results[0].sent, &results[0].error), (1, &None));
+        let problem = results[0].report_error.as_ref().unwrap();
+        assert!(problem.contains("too large"), "{problem}");
+        assert!(pending(&report(), &events, &channels, &state, None).is_empty());
     }
 
     #[tokio::test]

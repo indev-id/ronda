@@ -7,6 +7,8 @@ minor versions. Changes that need your attention are listed first.
 
 - **Whole organizations**: `group: https://github.com/your-company` watches all repositories
   of a GitHub organization, a GitLab group or an account, also new ones
+- **Report as a file**: `attach_report: true` adds the full report as Markdown to messages in
+  email, Discord, Telegram and Slack
 - **Tables**: messages in Slack, email and Mattermost show upgrades, vulnerabilities and new
   versions as tables
 
