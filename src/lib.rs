@@ -16,6 +16,7 @@ pub mod cli;
 pub mod config;
 pub mod detect;
 pub mod event;
+pub mod group;
 pub mod history;
 pub mod http;
 pub mod model;

@@ -12,6 +12,7 @@ use crate::analysis;
 use crate::cache::{Cache, Cached};
 use crate::config::{Component, Repository, Settings};
 use crate::event::plural;
+use crate::group;
 use crate::http::{Http, HttpError, Throttle};
 use crate::model::{
     ComponentReport, Confidence, Eol, Introduced, Release, Report, RepositoryReport,
@@ -61,11 +62,29 @@ impl Scanner {
 
     /// Reads the repositories, then scans what they contain and `components`.
     pub async fn scan_all(&self, components: &[Component], repositories: &[Repository]) -> Report {
-        let (all, reports) = self.collect(components, repositories).await;
+        let repositories = self.expand(components, repositories).await;
+        let (all, reports) = self.collect(components, &repositories).await;
         self.scan_selected(&all, reports).await
     }
 
-    /// `components` and everything found in the repositories.
+    /// The repositories with those of groups instead of the groups.
+    pub async fn expand(
+        &self,
+        components: &[Component],
+        repositories: &[Repository],
+    ) -> Vec<Repository> {
+        let own = repositories.iter().map(|r| r.project.as_str());
+        let taken = components.iter().filter_map(|c| c.project.as_deref());
+        // Projects that only consist of repositories.
+        let taken = taken.chain(
+            own.zip(repositories)
+                .filter_map(|(project, r)| (project != r.name).then_some(project)),
+        );
+        let taken = taken.collect::<Vec<_>>();
+        group::expand(&self.http, &self.endpoints, repositories, &taken).await
+    }
+
+    /// `components` and everything found in the repositories, see [`Self::expand`].
     pub async fn collect(
         &self,
         components: &[Component],

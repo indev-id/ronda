@@ -134,7 +134,9 @@ repositories:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `path` | string | | Folder, relative to the configuration file |
-| `url` | string | | Address as used by `git clone`. Set either `path` or `url` |
+| `url` | string | | Address as used by `git clone`. Set one of `path`, `url` and `group` |
+| `group` | string | | Address of a [whole organization](#a-whole-organization) instead of one repository |
+| `skip` | list | `[]` | Repositories of the `group` to leave out, by name. `*` stands for anything |
 | `name` | string | folder or repository name | Unique. Letters, digits, spaces, `.`, `_` and `-` |
 | `branch` | string | default branch | Branch or tag to read |
 | `token` | string | `settings.github_token` on github.com | Access token for a private repository |
@@ -164,6 +166,31 @@ repositories:
   - path: ../shop-web
     project: shop
 ```
+
+### A whole organization
+
+`group` watches every repository of a GitHub organization, a GitLab group, or an account.
+The list is read again at every scan, so new repositories are included by themselves:
+
+```yaml
+repositories:
+  - group: https://github.com/your-company
+    skip: [playground, "demo-*"]
+
+  - group: https://gitlab.com/your-company/backend
+    token: ${GITLAB_TOKEN}
+```
+
+- Works with GitHub, GitLab including subgroups, Gitea, Forgejo and Codeberg, but not with
+  Bitbucket.
+- Forks, archived and empty repositories are left out. To watch a fork, add it with `url`.
+- Each repository is reported as a project with its own name; in GitLab subgroups that is
+  `subgroup-name`. To put all of them into one project, set `project`.
+- The other options apply to every repository of the group. For different ones, also add the
+  repository with `url`; the group then leaves it to that entry.
+- If the list cannot be read, Ronda says so, and nothing counts as fixed.
+- Private repositories need a token that can see them. Hosts do not say that a token sees
+  only some of the repositories, so compare the names in `ronda scan` once.
 
 ### What is detected
 
@@ -198,8 +225,8 @@ Create a token that can only read, and keep it in an environment variable.
 
 | Host | Token |
 | --- | --- |
-| GitHub | [Fine-grained token](https://github.com/settings/personal-access-tokens/new) for the repository with *Contents: read-only*. `GITHUB_TOKEN` is used if `token` is not set |
-| GitLab | Project or personal access token with the scope `read_api` |
+| GitHub | [Fine-grained token](https://github.com/settings/personal-access-tokens/new) for the repository with *Contents: read-only*. For a whole organization, choose it as *Resource owner* and *All repositories*. `GITHUB_TOKEN` is used if `token` is not set |
+| GitLab | Project, group or personal access token with the scope `read_api` |
 | Gitea, Forgejo, Codeberg | Access token with read access to *repository* |
 | Bitbucket Cloud | Repository access token with *Repositories: Read* |
 

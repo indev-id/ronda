@@ -261,6 +261,9 @@ pub struct RepositoryReport {
     pub skipped: Vec<Skipped>,
     /// Why the repository could not be read completely.
     pub problems: Vec<String>,
+    /// Stands for a group whose repositories are not known because of `problems`.
+    #[serde(skip)]
+    pub is_group: bool,
     #[serde(skip)]
     pub graphs: Vec<Graph>,
 }

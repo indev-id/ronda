@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::config::{self, RepositoryConfig, Scope};
+use crate::group::Group;
 use crate::repository::expand_home;
 
 /// Understands a folder or an address the way it was typed.
@@ -27,6 +28,25 @@ pub fn target(text: &str) -> Result<RepositoryConfig> {
     if !text.contains(':') {
         bail!("`{text}` is neither a folder nor an address like https://github.com/owner/name");
     }
+    // One part is never a repository, but an organization, a group or an account.
+    let rest = text
+        .strip_prefix("https://")
+        .map(|r| r.trim_end_matches('/'));
+    let is_group = |rest: &str| {
+        let mut parts = rest.split('/').skip(1);
+        match parts.next() {
+            Some("orgs" | "groups") => parts.next().is_some(),
+            Some(_) => parts.next().is_none(),
+            None => false,
+        }
+    };
+    if rest.is_some_and(is_group) {
+        let (host, path) = Group::parse(text)?;
+        return Ok(RepositoryConfig {
+            group: Some(format!("https://{host}/{path}")),
+            ..RepositoryConfig::default()
+        });
+    }
     let repo = crate::package::Repo::from_clone_url(text)?;
     Ok(RepositoryConfig {
         name: Some(suitable(repo.name())),
@@ -36,7 +56,7 @@ pub fn target(text: &str) -> Result<RepositoryConfig> {
 }
 
 /// Folder names can contain anything, names in reports cannot.
-fn suitable(name: &str) -> String {
+pub fn suitable(name: &str) -> String {
     let name = name.replace(
         |c: char| !c.is_ascii_alphanumeric() && !" ._-".contains(c),
         "-",
@@ -66,6 +86,7 @@ pub fn entry(config: &RepositoryConfig, base: &Path, token_env: Option<&str>) ->
         }),
     );
     add("url", config.url.as_deref().map(quote));
+    add("group", config.group.as_deref().map(quote));
     add("branch", config.branch.as_deref().map(quote));
     add("token", token_env.map(|name| format!("${{{name}}}")));
     add("project", config.project.as_deref().map(quote));
@@ -143,6 +164,26 @@ mod tests {
             ..RepositoryConfig::default()
         };
         entry(&config, Path::new("/etc"), Some("APP_TOKEN"))
+    }
+
+    #[test]
+    fn recognises_groups() {
+        for (text, group) in [
+            ("https://github.com/acme/", Some("https://github.com/acme")),
+            (
+                "https://gitlab.com/groups/a/b",
+                Some("https://gitlab.com/a/b"),
+            ),
+            ("https://github.com/acme/app", None),
+            ("git@github.com:acme/app.git", None),
+        ] {
+            let config = target(text).unwrap();
+            assert_eq!(config.group.as_deref(), group, "{text}");
+            assert_eq!(config.url.is_none(), group.is_some());
+        }
+        let config = target("https://github.com/acme").unwrap();
+        let text = insert("version: 1\n", &entry(&config, Path::new("/etc"), None)).unwrap();
+        assert!(text.ends_with("repositories:\n  - group: \"https://github.com/acme\"\n"));
     }
 
     #[test]

@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ronda::config::{self, EventKind, Scope};
+use ronda::history::{History, Scope as HistoryScope};
 use ronda::http::Http;
 use ronda::model::{Confidence, EolStatus, Report, Severity};
 use ronda::scan::Scanner;
@@ -12,7 +13,7 @@ use ronda::sources::Endpoints;
 use ronda::state::State;
 use ronda::{event, notify, render};
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 async fn scan(server: &MockServer, yaml: &str) -> Report {
@@ -712,6 +713,160 @@ async fn watches_private_repositories_on_every_host() {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, EventKind::ScanError);
     }
+}
+
+/// One page of repositories; every other page is empty.
+async fn page(server: &MockServer, route: &str, number: &str, items: Value) {
+    Mock::given(path(route))
+        .and(query_param("page", number))
+        .and(header("authorization", "Bearer group-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(items))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(path(route))
+        .and(header("authorization", "Bearer group-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+}
+
+async fn download(server: &MockServer, route: &str, token: &str) {
+    Mock::given(path(route))
+        .and(header("authorization", format!("Bearer {token}").as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(archive()))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+fn projects(report: &Report) -> Vec<&str> {
+    let repositories = report.repositories.iter();
+    repositories.map(|r| r.project.as_str()).collect()
+}
+
+#[tokio::test]
+async fn watches_a_whole_organization() {
+    let server = MockServer::start().await;
+    npm_packages(&server).await;
+    let list = "/orgs/acme/repos";
+    let first = json!([
+        {"full_name": "acme/web", "size": 5}, {"full_name": "acme/own", "size": 5},
+        {"full_name": "acme/old", "size": 5, "archived": true},
+        {"full_name": "acme/copy", "size": 5, "fork": true},
+        {"full_name": "acme/empty", "size": 0}, {"full_name": "acme/demo-1", "size": 5},
+        {"full_name": "other/secret", "size": 5}
+    ]);
+    page(&server, list, "1", first).await;
+    let second = json!([{"full_name": "acme/api", "size": 5}]);
+    page(&server, list, "2", second).await;
+    download(&server, "/repos/acme/web/tarball", "group-token").await;
+    download(&server, "/repos/acme/api/tarball", "group-token").await;
+    download(&server, "/repos/acme/own/tarball", "own-token").await;
+    let yaml = "version: 1
+repositories:
+  - {group: 'https://github.com/acme', token: group-token, skip: ['Demo-*']}
+  - {url: 'https://github.com/acme/own', token: own-token, name: mine}
+notifications: [{type: slack, webhook_url: 'https://example.com', projects: [web]}]";
+    let report = scan(&server, yaml).await;
+    let problems = report.repositories.iter().flat_map(|r| &r.problems);
+    assert_eq!(problems.collect::<Vec<_>>(), Vec::<&String>::new());
+    assert_eq!(projects(&report), ["api", "web", "mine"]);
+    let components = report.components.iter().map(|c| c.key());
+    assert!(components.into_iter().any(|key| key.starts_with("api/")));
+}
+
+#[tokio::test]
+async fn watches_groups_on_gitlab_and_own_accounts() {
+    let server = MockServer::start().await;
+    npm_packages(&server).await;
+    // Subgroups can use the same name.
+    let items = json!([
+        {"path_with_namespace": "acme/shop/api"}, {"path_with_namespace": "acme/blog/api"},
+        {"path_with_namespace": "acme/copy", "forked_from_project": {"id": 1}},
+        {"path_with_namespace": "acme/wiki", "repository_access_level": "disabled"}
+    ]);
+    page(&server, "/api/v4/groups/acme/projects", "1", items).await;
+    for name in ["shop", "blog"] {
+        let route = format!("/api/v4/projects/acme%2F{name}%2Fapi/repository/archive.tar.gz");
+        download(&server, &route, "group-token").await;
+    }
+    let yaml = "version: 1
+projects: [{name: all}]
+repositories: [{group: 'https://gitlab.com/acme', token: group-token}]";
+    let error = config::parse(yaml, Scope::Full, &|_| None).unwrap_err();
+    assert!(error.to_string().contains("all"));
+    let yaml = yaml.replace("projects: [{name: all}]\n", "");
+    let report = scan(&server, &yaml).await;
+    assert_eq!(projects(&report), ["blog-api", "shop-api"]);
+
+    // Private repositories of an account are only listed for its owner.
+    let server = MockServer::start().await;
+    npm_packages(&server).await;
+    get(&server, "/user", json!({"login": "Me"})).await;
+    page(
+        &server,
+        "/user/repos",
+        "1",
+        json!([{"full_name": "Me/app", "size": 1}]),
+    )
+    .await;
+    download(&server, "/repos/Me/app/tarball", "group-token").await;
+    let yaml = "version: 1
+projects: [{name: all, updates: [major]}]
+repositories: [{group: 'https://github.com/me', token: group-token, project: all}]";
+    let report = scan(&server, yaml).await;
+    assert_eq!(projects(&report), ["all"]);
+    assert_eq!(report.repositories[0].name, "app");
+}
+
+#[tokio::test]
+async fn a_group_that_cannot_be_listed_is_a_problem() {
+    let server = MockServer::start().await;
+    npm_packages(&server).await;
+    page(
+        &server,
+        "/orgs/acme/repos",
+        "1",
+        json!([{"full_name": "acme/web", "size": 5}]),
+    )
+    .await;
+    Mock::given(path("/repos/acme/web/tarball"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(archive()))
+        .mount(&server)
+        .await;
+    let yaml = |token: &str| {
+        format!("version: 1\nrepositories: [{{group: 'https://github.com/acme'{token}}}]")
+    };
+    let mut history = History::default();
+    let all = HistoryScope {
+        command: "scan",
+        projects: &[],
+        components: &[],
+    };
+    let good = scan(&server, &yaml(", token: group-token")).await;
+    assert!(
+        good.components
+            .iter()
+            .any(|c| !c.vulnerabilities.is_empty())
+    );
+    history.record(&good, all);
+    let bad = scan_with(&server, &yaml(", token: other"), None, None).await;
+    assert!(!bad.is_complete());
+    let events = event::from_report(&bad);
+    assert_eq!(events.len(), 1);
+    assert!(
+        events[0].detail.contains("token may not read it"),
+        "{}",
+        events[0].detail
+    );
+    // What was open before is not fixed just because nobody could look.
+    let changes = history.record(&bad, all);
+    assert!(changes.fixed.is_empty());
+
+    let public = scan_with(&server, &yaml(""), None, None).await;
+    let problem = &public.repositories[0].problems[0];
+    assert!(problem.contains("set `token`"), "{problem}");
 }
 
 #[tokio::test]

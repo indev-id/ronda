@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use futures::StreamExt;
 use serde::Deserialize;
 
 use crate::config::{Component, ComponentConfig, Location, Provider, Repository};
@@ -24,6 +25,8 @@ use crate::urgency::Usage;
 const MAX_FILE: u64 = 64 << 20;
 /// Protects against archives that unpack to an absurd size.
 const MAX_UNPACKED: u64 = 20 << 30;
+/// Repositories read at the same time.
+const AT_ONCE: usize = 4;
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// Reads every repository. Failures end up in the returned reports, so one broken
@@ -36,15 +39,23 @@ pub async fn collect(
 ) -> (Vec<Component>, Vec<RepositoryReport>) {
     let mut components: Vec<Component> = Vec::new();
     let mut reports = Vec::new();
+    let reading = futures::stream::iter(repositories).map(|repository| {
+        tracing::info!(repository = %repository.name, "reading");
+        read(http, endpoints, repository)
+    });
+    let mut reading = std::pin::pin!(reading.buffered(AT_ONCE));
     for (index, repository) in repositories.iter().enumerate() {
+        let Some(result) = reading.next().await else {
+            break;
+        };
         let mut report = RepositoryReport {
             project: repository.project.clone(),
             name: repository.name.clone(),
             location: repository.location.to_string(),
+            is_group: matches!(repository.location, Location::Group(_)),
             ..RepositoryReport::default()
         };
-        tracing::info!(repository = %repository.name, "reading");
-        match read(http, endpoints, repository).await {
+        match result {
             Ok((files, problems)) => {
                 report.problems = problems;
                 let added = inspect(index, repository, &files, &mut report);
@@ -99,14 +110,15 @@ fn inspect(
     report.problems.extend(detection.problems);
     report.skipped = detection.skipped;
     report.graphs = detection.graphs;
-    if files.is_empty() && report.problems.is_empty() {
+    // In a group there is always something like a website or notes.
+    if files.is_empty() && report.problems.is_empty() && !repository.in_group {
         report
             .problems
             .push("no package manager, Docker or Compose files were found".into());
     }
     for entry in &repository.local_only {
         let entry = std::slice::from_ref(entry);
-        if !files.keys().any(|path| is_covered(path, entry)) {
+        if !repository.in_group && !files.keys().any(|path| is_covered(path, entry)) {
             tracing::warn!(repository = %repository.name, file = entry[0], "`local_only` matches nothing");
         }
     }
@@ -213,6 +225,10 @@ async fn read(
         Location::Remote { .. } => read_archive(http, endpoints, &repository.location, exclude)
             .await
             .map(|files| (files, Vec::new())),
+        Location::Group(group) => match &group.problem {
+            Some(problem) => bail!("{problem}"),
+            None => bail!("the repositories of {group} are not known"),
+        },
     }
 }
 
@@ -401,7 +417,7 @@ async fn archive_request(
 
 /// Self-managed hosts do not show their software in the name. Gitea answers this
 /// request to anyone; what does not is assumed to be GitLab.
-async fn guess_provider(http: &Http, name: &str, base: &str) -> Provider {
+pub async fn guess_provider(http: &Http, name: &str, base: &str) -> Provider {
     #[derive(Deserialize)]
     struct Info {
         #[allow(dead_code)]
