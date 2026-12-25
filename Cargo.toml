@@ -1,6 +1,6 @@
 [package]
 name = "ronda"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Watches the open-source software you run for new releases, security fixes, vulnerabilities and end-of-life dates."
