@@ -45,6 +45,45 @@ pub fn read(path: &str, text: &str, out: &mut Collector) -> Result<()> {
     Ok(())
 }
 
+/// Whether every Dockerfile that looks like it is for production uses Linux.
+pub fn is_linux<'a>(files: impl Iterator<Item = (&'a String, &'a String)>) -> bool {
+    let mut found = false;
+    for (path, text) in files {
+        let mut words = path.split(|c: char| !c.is_alphanumeric());
+        let other_purpose = words.any(|word| {
+            let word = word.to_ascii_lowercase();
+            matches!(
+                word.as_str(),
+                "ci" | "dev"
+                    | "devcontainer"
+                    | "e2e"
+                    | "example"
+                    | "examples"
+                    | "local"
+                    | "test"
+                    | "tests"
+            )
+        });
+        if !is_dockerfile(split(path).1) || other_purpose {
+            continue;
+        }
+        let images = text.lines().filter_map(|line| {
+            let line = line.trim().to_ascii_lowercase();
+            line.strip_prefix("from ").map(str::to_owned)
+        });
+        for image in images {
+            if ["windows", "nanoserver", "servercore"]
+                .iter()
+                .any(|w| image.contains(w))
+            {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 /// `None` if a variable without a default remains.
 fn substitute(text: &str, variables: &HashMap<String, String>) -> Option<String> {
     let mut complete = true;
@@ -156,6 +195,21 @@ mod tests {
         );
         let skipped = crate::detect::detect(&files(&[("Dockerfile", text)])).skipped;
         assert_eq!(skipped.len(), 3, "{skipped:?}");
+    }
+
+    #[test]
+    fn dockerfiles_tell_the_system() {
+        let is_linux = |entries: &[(&str, &str)]| super::is_linux(files(entries).iter());
+        let linux = "FROM node:24-alpine AS base\nFROM base\n";
+        assert!(is_linux(&[("apps/api/Dockerfile", linux)]));
+        assert!(!is_linux(&[("docker-compose.yml", "services: {}")]));
+        assert!(!is_linux(&[(".devcontainer/Dockerfile", linux)]));
+        assert!(!is_linux(&[("Dockerfile.test", linux)]));
+        let windows = "FROM mcr.microsoft.com/dotnet/aspnet:8.0-nanoserver-ltsc2022\n";
+        assert!(!is_linux(&[
+            ("a/Dockerfile", linux),
+            ("b/Dockerfile", windows)
+        ]));
     }
 
     #[test]

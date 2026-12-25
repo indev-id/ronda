@@ -19,6 +19,7 @@ use crate::http::{Http, HttpError};
 use crate::model::RepositoryReport;
 use crate::package::Source;
 use crate::sources::Endpoints;
+use crate::urgency::Usage;
 
 const MAX_FILE: u64 = 64 << 20;
 /// Protects against archives that unpack to an absurd size.
@@ -82,6 +83,7 @@ fn merge(components: &mut Vec<Component>, new: Component) {
                 known.updates = new.updates;
             }
             known.files.extend(new.files);
+            known.usage.or(new.usage);
         }
         None => components.push(new),
     }
@@ -102,6 +104,17 @@ fn inspect(
             .problems
             .push("no package manager, Docker or Compose files were found".into());
     }
+    for entry in &repository.local_only {
+        let entry = std::slice::from_ref(entry);
+        if !files.keys().any(|path| is_covered(path, entry)) {
+            tracing::warn!(repository = %repository.name, file = entry[0], "`local_only` matches nothing");
+        }
+    }
+    let is_local = |path: &str| is_covered(path, &repository.local_only);
+    let runs_on = match &repository.runs_on {
+        Some(systems) => systems.clone(),
+        None => detect::runs_on(files, &detection.found, is_local),
+    };
     let (development, used): (Vec<Found>, Vec<Found>) = detection
         .found
         .into_iter()
@@ -120,6 +133,11 @@ fn inspect(
                 component.project = Some(repository.project.clone());
                 component.ignore.clone_from(&repository.ignore);
                 component.repository = Some(index);
+                component.usage = Usage {
+                    runs_on: runs_on.clone(),
+                    local_only: found.files.iter().all(|file| is_local(file)),
+                    development: found.development,
+                };
                 component.files = found.files;
                 component.indirect = !found.direct;
                 if component.indirect {
@@ -198,8 +216,9 @@ async fn read(
     }
 }
 
-fn is_excluded(path: &str, exclude: &[String]) -> bool {
-    exclude.iter().any(|entry| {
+/// Whether `path` is one of these files or in one of these folders.
+fn is_covered(path: &str, entries: &[String]) -> bool {
+    entries.iter().any(|entry| {
         let entry = entry.trim_start_matches("./").trim_end_matches('/');
         path.strip_prefix(entry)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -234,7 +253,7 @@ fn read_folder(root: &Path, exclude: &[String]) -> Result<(Files, Vec<String>)> 
             } else {
                 format!("{prefix}/{name}")
             };
-            if is_excluded(&path, exclude) {
+            if is_covered(&path, exclude) {
                 continue;
             }
             // Links are not followed: they can form loops or leave the repository.
@@ -452,7 +471,7 @@ fn unpack(archive: impl Read, exclude: &[String]) -> Result<Files> {
             continue;
         };
         let path = path.to_owned();
-        if detect::is_relevant(&path) && !is_excluded(&path, exclude) {
+        if detect::is_relevant(&path) && !is_covered(&path, exclude) {
             let text = read_text(&mut entry).with_context(|| path.clone())?;
             files.insert(path, text);
         }

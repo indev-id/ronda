@@ -142,6 +142,8 @@ repositories:
 | `project` | string | | Add the findings to this entry of `projects` |
 | `dev_dependencies` | boolean | `false` | Also check packages for development and tests |
 | `exclude` | list | `[]` | Files and folders to leave out |
+| `local_only` | list | `[]` | Files and folders that only developers use, such as `docker-compose.local.yml`. What is in them is [less urgent](how-it-works.md#less-urgent) |
+| `runs_on` | list of `linux`, `macos`, `windows` | `settings.runs_on` | Where the software runs. What only affects other systems is [less urgent](how-it-works.md#less-urgent) |
 | `ignore` | list | `[]` | Reviewed vulnerabilities, as in [Ignoring vulnerabilities](#ignoring-vulnerabilities) |
 
 A repository is reported like a project with its name: `ronda scan --project website`
@@ -296,6 +298,7 @@ settings:
 | `concurrency` | 1 to 64 | `8` | Components scanned at the same time |
 | `state_file` | path | `.ronda/state.json` | Remembers what was sent; relative to the configuration file. Earlier findings are kept next to it in `state.history.json` |
 | `cache_hours` | 0 to 168 | `6` | Reuse answers from GitHub advisories and NVD for this long; `0` always asks again |
+| `runs_on` | list of `linux`, `macos`, `windows` | `linux` for repositories with Linux Dockerfiles | Where your software runs. What only affects other systems is [less urgent](how-it-works.md#less-urgent). `[]` turns that off |
 | `private_packages` | list | `[]` | Packages that are never looked up, e.g. `@company/*`. See [Private packages](#private-packages) |
 | `github_token` | string | `$GITHUB_TOKEN` | Optional, recommended. Raises the GitHub limit from 60 to 5,000 requests per hour |
 

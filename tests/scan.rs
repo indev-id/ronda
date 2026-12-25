@@ -9,7 +9,8 @@ use ronda::http::Http;
 use ronda::model::{Confidence, EolStatus, Report, Severity};
 use ronda::scan::Scanner;
 use ronda::sources::Endpoints;
-use ronda::{event, render};
+use ronda::state::State;
+use ronda::{event, notify, render};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1147,4 +1148,107 @@ async fn private_names_stay_here() {
     assert_eq!(skipped.names, ["@company/ui", "billing-internal"]);
     assert_eq!(report.components[0].name, "deep");
     assert_eq!(report.actions[0].fixes[0].id, "GHSA-deep");
+}
+
+#[tokio::test]
+async fn what_cannot_reach_you_comes_last() {
+    let server = MockServer::start().await;
+    let titles = [
+        ("web", "MODERATE", "Crash of the server"),
+        ("spawn", "CRITICAL", "Command injection on Windows"),
+        ("local", "HIGH", "Path traversal"),
+    ];
+    for (name, severity, title) in titles {
+        get(
+            &server,
+            &format!("/{name}"),
+            json!({"versions": {"1.0.0": {}, "1.1.0": {}}}),
+        )
+        .await;
+        let query = json!({"version": "1.0.0", "package": {"name": name}});
+        Mock::given(path("/v1/query"))
+            .and(body_partial_json(query))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"vulns": [{
+                "id": format!("GHSA-{name}"), "summary": title,
+                "database_specific": {"severity": severity},
+                "affected": [{"package": {"ecosystem": "npm", "name": name}, "ranges": [
+                    {"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.1.0"}]}
+                ]}]
+            }]})))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(path("/v1/query"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(folder.path().join(name), text).unwrap();
+    std::fs::create_dir(folder.path().join("tools")).unwrap();
+    write("Dockerfile", "FROM scratch\n");
+    write(
+        "package.json",
+        r#"{"dependencies": {"web": "1.0.0", "spawn": "1.0.0"}}"#,
+    );
+    write(
+        "tools/package.json",
+        r#"{"dependencies": {"local": "1.0.0"}}"#,
+    );
+    let path = serde_json::to_string(folder.path()).unwrap();
+    let scan_as = async |extra: &str| {
+        let yaml =
+            format!("version: 1\nrepositories: [{{name: app, path: {path}, exclude: [x]{extra}}}]");
+        scan(&server, &yaml).await
+    };
+    let order = |report: &Report| {
+        let components = report.components.iter().map(|c| c.name.clone());
+        let components = components.collect::<Vec<_>>();
+        let actions = report.actions.iter().map(|a| a.changes[0].name.clone());
+        assert_eq!(components, actions.collect::<Vec<_>>());
+        components
+    };
+
+    let report = scan_as(", local_only: [tools]").await;
+    assert_eq!(order(&report), ["web", "spawn", "local"]);
+    // The rating stays, so filters and `--fail-on` do as well.
+    assert_eq!(report.actions[1].severity(), Some(Severity::Critical));
+    assert_eq!(
+        report.actions[1].notes[0],
+        "Less urgent: only affects Windows"
+    );
+    assert_eq!(report.actions[2].notes[0], "Less urgent: only used locally");
+    let text = render::json(&report).unwrap();
+    assert!(text.contains(r#""less_urgent": "only_windows""#));
+    assert!(render::markdown(&report).contains("less urgent: only used locally"));
+
+    // A quiet desktop is only disturbed by what is urgent, and so is the title.
+    let yaml = "version: 1\nstack: [{package: npm:x, version: 1.0.0}]\n\
+                notifications: [{type: desktop}]";
+    let channels = config::parse(yaml, Scope::Full, &|_| None)
+        .unwrap()
+        .channels;
+    let title = |report: &Report| {
+        let events = event::from_report(report);
+        let mut state = State::default();
+        let mut earlier = events[0].clone();
+        earlier.fingerprint = "earlier".into();
+        state.mark_sent("desktop", &[earlier], report.generated_at);
+        let due = notify::pending(report, &events, &channels, &state, None);
+        let all = notify::Digest::new(events, &report.actions, report.generated_at);
+        (due.len(), all.title)
+    };
+    let (interruptions, text) = title(&report);
+    assert_eq!(interruptions, 0);
+    assert!(text.starts_with("Ronda: 3 vulnerabilities"), "{text}");
+
+    let report = scan_as(", runs_on: [linux, windows]").await;
+    assert_eq!(order(&report), ["spawn", "local", "web"]);
+    assert!(report.actions.iter().all(|a| a.less_urgent().is_none()));
+    let (interruptions, text) = title(&report);
+    assert_eq!(interruptions, 1);
+    assert!(
+        text.starts_with("Ronda: 1 critical vulnerability"),
+        "{text}"
+    );
 }

@@ -19,6 +19,7 @@ use crate::model::{Severity, qualified};
 use crate::package::{Package, Registry, Repo, Source};
 use crate::repository::expand_home;
 use crate::sources::osv::Target;
+use crate::urgency::{System, Usage};
 use crate::version::{Level, Version};
 
 pub const DEFAULT_FILE: &str = "ronda.yaml";
@@ -123,6 +124,12 @@ pub struct RepositoryConfig {
     /// Files and folders to leave out, relative to the repository.
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// Files and folders that are only used on the computers of developers, e.g.
+    /// `docker-compose.local.yml`. What is found in them is less urgent.
+    #[serde(default)]
+    pub local_only: Vec<String>,
+    /// Replaces `settings.runs_on` for this repository.
+    pub runs_on: Option<Vec<System>>,
     /// Vulnerabilities that were reviewed and do not apply.
     #[serde(default)]
     pub ignore: Vec<Ignore>,
@@ -182,6 +189,10 @@ pub struct Settings {
     /// scanning by hand. `0` always asks again.
     #[schemars(range(max = 168))]
     pub cache_hours: u32,
+    /// Operating systems that your software runs on. A vulnerability that only
+    /// affects others is less urgent. Repositories with Dockerfiles for Linux
+    /// default to `linux`; an empty list turns that off.
+    pub runs_on: Option<Vec<System>>,
     /// Packages that must not be looked up anywhere, e.g. `@company/*`. Applies to
     /// what is found in `repositories`.
     pub private_packages: Vec<String>,
@@ -204,6 +215,7 @@ impl Default for Settings {
             concurrency: 8,
             state_file: None,
             cache_hours: 6,
+            runs_on: None,
             private_packages: Vec::new(),
             github_token: None,
         }
@@ -576,6 +588,7 @@ pub struct Component {
     pub files: Vec<String>,
     /// Pulled in by another dependency. Only checked for vulnerabilities.
     pub indirect: bool,
+    pub usage: Usage,
 }
 
 /// Where a watched repository is read from.
@@ -611,6 +624,9 @@ pub struct Repository {
     pub location: Location,
     pub dev_dependencies: bool,
     pub exclude: Vec<String>,
+    pub local_only: Vec<String>,
+    /// Nothing if it was not configured.
+    pub runs_on: Option<Vec<System>>,
     pub ignore: Vec<Ignore>,
     pub settings: Settings,
 }
@@ -667,6 +683,8 @@ impl RepositoryConfig {
             location,
             dev_dependencies: self.dev_dependencies,
             exclude: self.exclude.clone(),
+            local_only: self.local_only.clone(),
+            runs_on: self.runs_on.clone().or_else(|| settings.runs_on.clone()),
             ignore: self.ignore.clone(),
             settings: settings.clone(),
         })
@@ -786,6 +804,10 @@ impl ComponentConfig {
             repository: None,
             files: Vec::new(),
             indirect: false,
+            usage: Usage {
+                runs_on: settings.runs_on.clone().unwrap_or_default(),
+                ..Usage::default()
+            },
             limited_coverage,
             min_severity: settings.min_severity,
             name: self

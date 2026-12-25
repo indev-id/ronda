@@ -1,5 +1,6 @@
 //! npm, pnpm, Yarn and Bun.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -143,13 +144,36 @@ fn npm(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()>
         return Ok(());
     };
     let mut direct = HashSet::new();
+    let mut start = HashSet::new();
     for (workspace, package) in packages.iter().filter(|(key, _)| !in_modules(key)) {
-        for (group, _) in GROUPS {
+        for (group, dev) in GROUPS {
             for (name, _) in entries(&package[group]) {
-                direct.insert(npm_resolve(packages, workspace, name));
+                let found = npm_resolve(packages, workspace, name);
+                direct.insert(found);
+                start.extend(found.filter(|_| !dev).map(str::to_owned));
             }
         }
     }
+    let development = only_for_development(
+        start.iter().cloned().collect(),
+        |key| {
+            let package = &packages[key];
+            let groups = [
+                ("dependencies", false),
+                ("optionalDependencies", false),
+                ("peerDependencies", true),
+            ];
+            let needs = groups
+                .iter()
+                .flat_map(|(group, peer)| entries(&package[*group]).map(|(name, _)| (name, *peer)));
+            needs
+                .filter_map(|(name, peer)| {
+                    Some((npm_resolve(packages, key, name)?.to_owned(), peer))
+                })
+                .collect()
+        },
+        |key| direct.contains(&Some(key)) && !start.contains(key),
+    );
     for (key, package) in packages.iter().filter(|(key, _)| in_modules(key)) {
         let (Some(version), None) = (package["version"].as_str(), package["link"].as_bool()) else {
             continue;
@@ -176,6 +200,18 @@ fn npm(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()>
         let name = package["name"].as_str().unwrap_or(installed);
         Some((name.to_owned(), package["version"].as_str()?.to_owned()))
     };
+    // The same version can be installed in several folders.
+    let needed = packages.keys().filter(|key| {
+        in_modules(key) && !development.contains(*key) && packages[*key]["dev"] != Value::Bool(true)
+    });
+    let needed = needed.filter_map(|key| node(key)).collect::<HashSet<_>>();
+    let development = development.iter().filter_map(|key| node(key));
+    let development = development
+        .filter(|n| !needed.contains(n))
+        .collect::<Vec<_>>();
+    if let Some(graph) = out.graphs.get_mut(path) {
+        graph.mark_development(development);
+    }
     for (key, package) in packages {
         for (group, _) in GROUPS {
             for (name, range) in entries(&package[group]) {
@@ -194,6 +230,33 @@ fn npm(files: &Files, path: &str, text: &str, out: &mut Collector) -> Result<()>
         }
     }
     Ok(())
+}
+
+/// What production would do without if the project did not list some packages for
+/// development. `@prisma/client` works with an installed `prisma`, for example, but
+/// does not bring it.
+///
+/// `next` returns what a package needs, and whether it leaves the installation to
+/// others. Packages that cannot be reached at all are not in the result.
+fn only_for_development(
+    start: Vec<String>,
+    next: impl Fn(&str) -> Vec<(String, bool)>,
+    is_listed: impl Fn(&str) -> bool,
+) -> HashSet<String> {
+    let tools = RefCell::new(Vec::new());
+    let needed = reachable(start, |key| {
+        let (tool, needed): (Vec<_>, Vec<_>) = next(key)
+            .into_iter()
+            .partition(|(child, peer)| *peer && is_listed(child));
+        tools
+            .borrow_mut()
+            .extend(tool.into_iter().map(|(key, _)| key));
+        needed.into_iter().map(|(key, _)| key).collect()
+    });
+    let brought = reachable(tools.take(), |key| {
+        next(key).into_iter().map(|(key, _)| key).collect()
+    });
+    brought.difference(&needed).cloned().collect()
 }
 
 fn in_modules(key: &str) -> bool {
@@ -312,6 +375,42 @@ fn pnpm_document(path: &str, lock: &Value, out: &mut Collector) {
             .filter_map(|(name, version)| Some(node(name, version.as_str()?)))
             .collect()
     });
+    // By name, as the version text also says which peers were used.
+    let listed = |wanted: bool| {
+        let direct = direct.iter().filter(move |(_, dev)| **dev == wanted);
+        direct.filter_map(|(key, _)| identity(key))
+    };
+    let mut for_development = listed(true).collect::<HashSet<_>>();
+    for node in listed(false) {
+        for_development.remove(&node);
+    }
+    let start = direct.iter().filter(|(_, dev)| !**dev);
+    let development = only_for_development(
+        start.map(|(key, _)| key.clone()).collect(),
+        |key| {
+            let described = identity(key).map(|(name, version)| format!("{name}@{version}"));
+            let described = &lock["packages"][described.unwrap_or_default()];
+            let own = &graph[key];
+            ["dependencies", "optionalDependencies"]
+                .iter()
+                .flat_map(|group| entries(&own[*group]))
+                .filter_map(|(name, version)| {
+                    let peer = [own, described]
+                        .iter()
+                        .any(|p| p["peerDependencies"].get(name).is_some());
+                    Some((node(name, version.as_str()?), peer))
+                })
+                .collect()
+        },
+        |key| identity(key).is_some_and(|node| for_development.contains(&node)),
+    );
+    // One name and version can be installed several times with different peers.
+    let needed = production.difference(&development);
+    let needed = needed.filter_map(|k| identity(k)).collect::<HashSet<_>>();
+    let development = development.iter().filter_map(|k| identity(k));
+    let development = development
+        .filter(|n| !needed.contains(n))
+        .collect::<Vec<_>>();
     for (key, _) in entries(graph) {
         match identity(key) {
             Some((name, version)) if !version.contains([':', '/']) => {
@@ -335,6 +434,9 @@ fn pnpm_document(path: &str, lock: &Value, out: &mut Collector) {
         }
     }
 
+    if let Some(graph) = out.graphs.get_mut(path) {
+        graph.mark_development(development);
+    }
     for (key, package) in entries(graph) {
         let Some(parent) = identity(key) else {
             continue;
@@ -663,6 +765,71 @@ mod tests {
             summary(&[("package-lock.json", old), ("package.json", MANIFEST)]),
             EXPECTED
         );
+    }
+
+    /// Everything that is installed only because of a package for development.
+    fn development(entries: &[(&str, &str)]) -> Vec<String> {
+        let found = crate::detect::detect(&crate::detect::tests::files(entries)).found;
+        let found = found.iter().filter(|f| f.development && !f.dev);
+        let mut names = found
+            .map(|f| f.source.default_name().to_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn peers_for_development_are_told_apart() {
+        // `client` works with `tool`, which the project lists for development.
+        // `shared` is needed by both, and `react` is a peer that nobody lists.
+        let pnpm = "lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      client: {specifier: ^1.0.0, version: 1.0.0(react@4.0.0)(tool@2.0.0)}
+    devDependencies:
+      tool: {specifier: ^2.0.0, version: 2.0.0}
+packages:
+  client@1.0.0: {peerDependencies: {tool: '*', react: '*'}}
+snapshots:
+  client@1.0.0(react@4.0.0)(tool@2.0.0):
+    dependencies: {shared: 3.0.0, react: 4.0.0}
+    optionalDependencies: {tool: 2.0.0}
+  tool@2.0.0:
+    dependencies: {shared: 3.0.0, spawn: 5.0.0}
+  shared@3.0.0: {}
+  react@4.0.0: {}
+  spawn@5.0.0: {}
+";
+        assert_eq!(development(&[("pnpm-lock.yaml", pnpm)]), ["spawn", "tool"]);
+        let npm = r#"{"lockfileVersion": 3, "packages": {
+            "": {"dependencies": {"client": "^1.0.0"}, "devDependencies": {"tool": "^2.0.0"}},
+            "node_modules/client": {"version": "1.0.0", "dependencies": {"shared": "*"},
+                "peerDependencies": {"tool": "*", "react": "*"}},
+            "node_modules/tool": {"version": "2.0.0", "devOptional": true,
+                "dependencies": {"shared": "*", "spawn": "*"}},
+            "node_modules/shared": {"version": "3.0.0"},
+            "node_modules/react": {"version": "4.0.0", "peer": true},
+            "node_modules/spawn": {"version": "5.0.0", "devOptional": true}
+        }}"#;
+        assert_eq!(
+            development(&[("package-lock.json", npm)]),
+            ["spawn", "tool"]
+        );
+    }
+
+    #[test]
+    fn what_production_really_needs_is_not_for_development() {
+        let lock = "lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies: {client: {specifier: ^1.0.0, version: 1.0.0}}
+    devDependencies: {tool: {specifier: ^2.0.0, version: 2.0.0}}
+snapshots:
+  client@1.0.0: {dependencies: {tool: 2.0.0}}
+  tool@2.0.0: {}
+";
+        assert!(development(&[("pnpm-lock.yaml", lock)]).is_empty());
     }
 
     #[test]

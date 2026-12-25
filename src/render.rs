@@ -334,7 +334,9 @@ fn unpatched(report: &Report) -> Vec<(&ComponentReport, &Vulnerability)> {
         .flat_map(|c| c.vulnerabilities.iter().map(move |v| (c, v)))
         .filter(|(_, v)| v.is_unpatched())
         .collect::<Vec<_>>();
-    found.sort_by_key(|(_, v)| std::cmp::Reverse((v.known_exploited, v.severity)));
+    found.sort_by_key(|(_, v)| {
+        std::cmp::Reverse((v.less_urgent.is_none(), v.known_exploited, v.severity))
+    });
     found
 }
 

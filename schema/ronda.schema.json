@@ -1076,6 +1076,14 @@
             "$ref": "#/$defs/Ignore"
           }
         },
+        "local_only": {
+          "description": "Files and folders that are only used on the computers of developers, e.g.\n`docker-compose.local.yml`. What is found in them is less urgent.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
         "name": {
           "description": "Unique name, shown in reports and messages. Defaults to the name of the\nfolder or repository.",
           "type": [
@@ -1108,6 +1116,16 @@
               "type": "null"
             }
           ]
+        },
+        "runs_on": {
+          "description": "Replaces `settings.runs_on` for this repository.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/System"
+          }
         },
         "token": {
           "description": "Access token for a private repository, e.g. `${BACKEND_TOKEN}`. For\ngithub.com it defaults to `settings.github_token`.",
@@ -1205,6 +1223,17 @@
           "type": "boolean",
           "default": true
         },
+        "runs_on": {
+          "description": "Operating systems that your software runs on. A vulnerability that only\naffects others is less urgent. Repositories with Dockerfiles for Linux\ndefault to `linux`; an empty list turns that off.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/System"
+          }
+        },
         "schedule": {
           "description": "When `ronda watch` scans, as a five-field cron expression.",
           "type": "string",
@@ -1253,6 +1282,15 @@
           "type": "string",
           "const": "unknown"
         }
+      ]
+    },
+    "System": {
+      "description": "An operating system that software runs on.",
+      "type": "string",
+      "enum": [
+        "linux",
+        "macos",
+        "windows"
       ]
     }
   }

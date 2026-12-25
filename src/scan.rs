@@ -256,6 +256,9 @@ impl Scanner {
             today,
         );
         found.retain(|v| v.severity.passes(component.min_severity));
+        for vulnerability in &mut found {
+            vulnerability.less_urgent = component.usage.judge(vulnerability);
+        }
         analysis::confirm_open_ended(current, &mut found, &releases);
         let security_updates = self
             .security_updates(component, &mut found, &releases, &errors, today)

@@ -307,6 +307,7 @@ fn convert(record: Record, target: Target<'_>, version: &Version) -> Vulnerabili
         sources: vec!["osv"],
         confirmed_by_maintainers,
         published: record.published,
+        less_urgent: None,
         open_ended: false,
         ranges: affected_ranges,
     }

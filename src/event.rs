@@ -235,6 +235,9 @@ pub fn vulnerability_detail(vulnerability: &Vulnerability) -> String {
     if vulnerability.confidence == Confidence::Possible {
         parts.push("unconfirmed, check the advisory".to_owned());
     }
+    if let Some(reason) = vulnerability.less_urgent {
+        parts.push(format!("less urgent: {}", reason.as_str()));
+    }
     parts.join(", ")
 }
 
@@ -261,6 +264,12 @@ impl Event {
     /// The evidence is part of the identity, see `from_component`.
     pub fn is_exploited(&self) -> bool {
         self.fingerprint.ends_with("|exploited")
+    }
+
+    /// Whether it can wait for others with the same rating.
+    pub fn is_less_urgent(&self) -> bool {
+        let vulnerability = self.vulnerability.as_ref();
+        vulnerability.is_some_and(|v| v.less_urgent.is_some())
     }
 
     pub fn wanted_by(&self, options: &ChannelOptions<'_>) -> bool {

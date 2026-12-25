@@ -201,6 +201,7 @@ fn evaluate(advisory: Advisory, repo: &Repo, version: &Version) -> Option<Vulner
         sources: vec!["github"],
         confirmed_by_maintainers: true,
         published: advisory.published_at,
+        less_urgent: None,
         open_ended: open_ended && !ambiguous,
         ranges,
     })

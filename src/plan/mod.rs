@@ -8,6 +8,7 @@
 
 mod commands;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -212,14 +213,18 @@ impl<'a> Planner<'a> {
         for action in &mut actions {
             action
                 .fixes
-                .sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.cmp(b)));
+                .sort_by_key(|f| (f.less_urgent.is_some(), Reverse(f.severity), f.clone()));
             action.fixes.dedup();
+            if let Some(text) = action.less_urgent() {
+                action.notes.insert(0, text);
+            }
         }
         actions.sort_by(|a, b| {
             let undecided = |action: &Action| action.kind == ActionKind::Override;
-            b.severity()
-                .cmp(&a.severity())
+            b.urgency()
+                .cmp(&a.urgency())
                 .then_with(|| b.known_exploited.cmp(&a.known_exploited))
+                .then_with(|| b.severity().cmp(&a.severity()))
                 .then_with(|| undecided(a).cmp(&undecided(b)))
                 .then_with(|| b.fixes.len().cmp(&a.fixes.len()))
                 .then_with(|| a.level.cmp(&b.level))
@@ -465,6 +470,7 @@ impl<'a> Planner<'a> {
             component: change.name.clone(),
             id: v.id,
             severity: v.severity,
+            less_urgent: None,
         });
         Some(fixed.collect())
     }
@@ -583,7 +589,7 @@ impl<'a> Planner<'a> {
                 Some(change) if count == 1 => {
                     format!("Update {} {} → {}", change.name, change.from, change.to)
                 }
-                _ => format!("Update {count} indirect packages"),
+                _ => format!("Update {}", name_first(&refresh.changes)),
             };
             let command = commands::refresh(graph.manager, &refresh.changes);
             refresh.notes.extend(commands::refresh_note(graph.manager));
@@ -716,6 +722,25 @@ fn roots(graph: &Graph, node: &Node) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// `engine.io, ws and 6 more indirect packages`: the most urgent ones come first.
+fn name_first(changes: &[Change]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for change in changes {
+        if names.len() < 2 && !names.contains(&change.name.as_str()) {
+            names.push(&change.name);
+        }
+    }
+    let hidden = changes.iter().filter(|c| !names.contains(&c.name.as_str()));
+    match (names.as_slice(), hidden.count()) {
+        ([a, b], 0) => format!("{a} and {b}"),
+        ([a, b], more) => {
+            let more = plural(more, "more indirect package", "more indirect packages");
+            format!("{a}, {b} and {more}")
+        }
+        _ => format!("{} indirect packages", changes.len()),
+    }
 }
 
 pub fn shorten(names: &[String]) -> String {
@@ -884,6 +909,7 @@ fn proposal(
                 component: component.name.clone(),
                 id: v.id.clone(),
                 severity: v.severity,
+                less_urgent: v.less_urgent,
             })
             .collect(),
         notes,
@@ -931,6 +957,7 @@ fn by_hand(component: &ComponentReport, proposal: Proposal) -> Action {
                 component: component.name.clone(),
                 id: v.id.clone(),
                 severity: v.severity,
+                less_urgent: None,
             });
             found.collect()
         }),

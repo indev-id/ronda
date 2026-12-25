@@ -73,7 +73,10 @@ pub fn title(findings: &[Event], actions: &[Action]) -> String {
     };
     let worst = [Severity::Critical, Severity::High]
         .into_iter()
-        .map(|s| (s, count(&|e| is_hole(e) && e.severity == Some(s))))
+        .map(|s| {
+            let urgent = |e: &Event| !e.is_less_urgent() && e.severity == Some(s);
+            (s, count(&|e| is_hole(e) && urgent(e)))
+        })
         .find(|(_, count)| *count > 0);
     match worst {
         Some((severity, count)) => add(
@@ -209,7 +212,7 @@ pub fn blocks(findings: &[Event], actions: &[Action]) -> Vec<Block> {
     let (todo, more_todo) = cap(todo, ACTIONS, "`ronda todo`");
 
     let mut holes = of(EventKind::Vulnerability).collect::<Vec<_>>();
-    holes.sort_by_key(|e| Reverse((e.is_exploited(), e.severity)));
+    holes.sort_by_key(|e| Reverse((!e.is_less_urgent(), e.is_exploited(), e.severity)));
     let shown = if holes.len() > ALL_VULNERABILITIES {
         VULNERABILITIES
     } else {
@@ -288,6 +291,7 @@ fn action_item(action: &Action, findings: &[Event], single: bool) -> Item {
     } else {
         detail.push(gains);
     }
+    detail.extend(action.less_urgent().map(|t| t.replace("Less", "less")));
     let release = findings.iter().find(|event| {
         event.project == action.project
             && action.changes.iter().any(|change| {

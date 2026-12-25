@@ -51,7 +51,7 @@ many findings, and every action says which kind of work it is:
 
 - **Upgrade**: change a version that your project names. Packages that are released
   together, such as `nx` and `@nx/js`, are upgraded together.
-- **Update indirect packages**: everything that pulls them in allows the fixed
+- **Update** indirect packages: everything that pulls them in allows the fixed
   version already. Only the lock file changes.
 - **Decide**: no release of what pulls them in allows a fixed version. Wait, replace
   that package, or force the version with the lines shown.
@@ -70,6 +70,31 @@ package in.
 The advice is calculated, not tried. Run your tests, then scan again: a new version
 can bring new packages with their own issues, or break your application. Do not deploy
 it without testing.
+
+## Less urgent
+
+Some vulnerabilities are serious, but not for you. Ronda puts them further down and says
+why:
+
+- **Only affects Windows** (or macOS, or Linux): the title of the advisory names that
+  system alone, and your software runs on another one. Dockerfiles for Linux are taken as
+  a sign that it runs there. If it also runs elsewhere, set `runs_on: [linux, windows]`.
+- **Only used locally**: every file that mentions it is listed under `local_only`.
+- **Only from development packages**: you list a package under `devDependencies`, and it
+  is installed for production only because another one can work with it. `prisma`
+  next to `@prisma/client` is an example. Works with npm and pnpm.
+
+```yaml
+repositories:
+  - path: ../backend
+    local_only: [docker-compose.local.yml, tools]
+    runs_on: [linux]
+```
+
+These are signs, not proof, so nothing is hidden. The rating stays the same, and so do
+`min_severity`, `--fail-on` and what is sent to your channels. Only a desktop
+notification no longer interrupts its quiet hours for them. Malicious packages are never
+less urgent, as they attack the computers of developers first.
 
 ## No patch yet
 
@@ -105,7 +130,8 @@ affected. The first scan of a project is not listed as news.
 ## Order of the report
 
 After the actions, security issues come first: critical before high, medium, low and unrated, and
-within a rating those that are known to be exploited. Then come components whose
+within a rating those that are known to be exploited. What is [less urgent](#less-urgent)
+is sorted like a low rating. Then come components whose
 support has ended or ends soon, components that could not be checked, and upgrades
 from major to patch. The order applies across all projects, in every format.
 
