@@ -4,6 +4,7 @@ mod desktop;
 mod email;
 mod format;
 mod message;
+mod table;
 
 use std::path::Path;
 
@@ -17,7 +18,7 @@ use sha2::Sha256;
 
 use crate::config::{Channel, EventKind, Route, Telegram, Webhook};
 use crate::event::Event;
-use crate::http::Http;
+use crate::http::{Http, HttpError};
 use crate::model::{Action, ComponentReport, Report, Severity};
 use crate::render::markdown;
 use crate::state::State;
@@ -193,16 +194,13 @@ pub async fn send(
         Channel::Email(config) => return email::send(config, digest).await,
         Channel::Webhook(config) => vec![webhook_request(http, config, digest)?],
         Channel::Telegram(config) => telegram_requests(http, TELEGRAM_API, config, digest),
-        Channel::Slack(config) => chunks(digest, Markup::Slack, 3500)
-            .into_iter()
-            .map(|text| {
-                let body = json!({"text": text, "unfurl_links": false, "unfurl_media": false});
+        Channel::Slack(config) => return slack(http, config.webhook_url.expose(), digest).await,
+        Channel::Mattermost(config) => table::pages(digest)
+            .iter()
+            .map(|page| {
+                let body = json!({ "text": page.markdown() });
                 post(config.webhook_url.expose(), body)
             })
-            .collect(),
-        Channel::Mattermost(config) => chunks(digest, Markup::Markdown, 15_000)
-            .into_iter()
-            .map(|text| post(config.webhook_url.expose(), json!({ "text": text })))
             .collect(),
         Channel::GoogleChat(config) => chunks(digest, Markup::Slack, 3800)
             .into_iter()
@@ -227,6 +225,27 @@ pub async fn send(
     };
     for request in requests {
         http.send(request).await?;
+    }
+    Ok(())
+}
+
+/// Tables, or the same as a list if the service behind the address refuses them.
+async fn slack(http: &Http, url: &str, digest: &Digest) -> Result<()> {
+    for page in table::pages(digest) {
+        // Also what notifications show, and services that only imitate Slack.
+        let text = page.text(Markup::Slack);
+        let mut body = json!({"text": text, "unfurl_links": false, "unfurl_media": false});
+        let list = http.client().post(url).json(&body);
+        body["blocks"] = page.slack().into();
+        match http.send(http.client().post(url).json(&body)).await {
+            Err(HttpError::Status { status, body }) if status.is_client_error() => {
+                tracing::debug!(%status, %body, "tables refused, sending a list");
+                http.send(list).await?;
+            }
+            sent => {
+                sent?;
+            }
+        }
     }
     Ok(())
 }
@@ -353,7 +372,35 @@ mod tests {
                 .unwrap();
         }
         let slack = &server.received_requests().await.unwrap()[0];
-        assert!(!String::from_utf8_lossy(&slack.body).contains("<!channel>"));
+        let slack: Value = serde_json::from_slice(&slack.body).unwrap();
+        assert_eq!(slack["blocks"][2]["type"], "table");
+        // Only cells hold it as it is, because nothing in them is interpreted.
+        assert!(slack["text"].as_str().unwrap().contains("&lt;!channel&gt;"));
+        assert!(!slack["blocks"][0].to_string().contains("<!channel>"));
+    }
+
+    #[tokio::test]
+    async fn slack_gets_a_list_if_it_refuses_tables() {
+        let server = MockServer::start().await;
+        Mock::given(body_partial_json(json!({"blocks": [{"type": "section"}]})))
+            .respond_with(ResponseTemplate::new(400).set_body_string("invalid_blocks"))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let channel = channel(&format!("{{type: slack, webhook_url: '{}'}}", server.uri()));
+        send(&http(), &channel, &digest(), Path::new("unused"))
+            .await
+            .unwrap();
+        let list = &server.received_requests().await.unwrap()[1];
+        let list: Value = serde_json::from_slice(&list.body).unwrap();
+        assert!(list["text"].as_str().unwrap().contains("CVE-1"));
+        assert!(list.get("blocks").is_none());
     }
 
     #[tokio::test]

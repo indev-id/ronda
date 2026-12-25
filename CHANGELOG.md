@@ -3,6 +3,11 @@
 Ronda is at 0.x: it works, but commands and configuration can still change between
 minor versions. Changes that need your attention are listed first.
 
+## Unreleased
+
+- **Tables**: messages in Slack, email and Mattermost show upgrades, vulnerabilities and new
+  versions as tables
+
 ## 0.3.0
 
 - **Better order**: what cannot reach you comes later, with the reason. That is what only
