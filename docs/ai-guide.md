@@ -26,6 +26,10 @@ Then run `ronda scan` and look at the lines that start with "not checked". Ask t
 user for those versions and add them to `stack`. The procedure below is for
 software that no repository mentions.
 
+If the repository has files that are only for developers, such as
+`docker-compose.local.yml`, ask the user and list them under `local_only`. If the software
+also runs on Windows or macOS, set `runs_on`.
+
 ## Acting on the findings
 
 `ronda todo --all` lists the steps, `ronda scan --format json` has the same in

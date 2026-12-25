@@ -3,7 +3,8 @@
 //! The binary in `main.rs` is a thin shell around this library:
 //! [`config`] describes what to watch, [`repository`] and [`detect`] find out what
 //! your own repositories use, [`scan`] collects facts from
-//! [`sources`], [`analysis`] turns them into a [`model::Report`], [`plan`] says what
+//! [`sources`], [`analysis`] turns them into a [`model::Report`], [`urgency`] judges what
+//! can wait, [`plan`] says what
 //! to do about it, [`history`] what changed, [`event`] decides what to send, and [`notify`] and [`render`] present it.
 
 pub mod add;
@@ -27,5 +28,6 @@ pub mod repository;
 pub mod scan;
 pub mod sources;
 pub mod state;
+pub mod urgency;
 pub mod version;
 pub mod watch;

@@ -3,6 +3,16 @@
 Ronda is at 0.x: it works, but commands and configuration can still change between
 minor versions. Changes that need your attention are listed first.
 
+## Unreleased
+
+- **Better order**: what cannot reach you comes later, with the reason. That is what only
+  affects another operating system, is only used locally (`local_only`) or only comes with
+  development packages. Nothing is hidden and no rating changes.
+- `runs_on` says where your software runs; Linux is assumed for repositories with Linux
+  Dockerfiles
+- Updates of indirect packages name the most urgent ones first
+- Every chat message of a long digest starts with "Ronda"
+
 ## 0.2.0
 
 - **Private packages stay private**: packages from your own registry are recognised and

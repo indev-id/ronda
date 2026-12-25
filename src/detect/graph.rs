@@ -44,6 +44,8 @@ pub struct Parent {
 pub struct Details {
     pub direct: bool,
     pub dev: bool,
+    /// See `Found::development`.
+    pub development: bool,
     /// Installed under another name, so commands with its own name do not work.
     pub alias: bool,
     /// Folders of the manifests that name it, relative to the lock file.
@@ -115,6 +117,20 @@ impl Graph {
             details.workspaces.insert(workspace.to_owned());
             details.alias |= alias;
         }
+    }
+
+    /// Marks packages that only come with something for development.
+    pub fn mark_development(&mut self, nodes: impl IntoIterator<Item = Node>) {
+        for node in nodes {
+            if let Some(details) = self.nodes.get_mut(&node) {
+                details.development = true;
+            }
+        }
+    }
+
+    pub fn is_for_development(&self, (name, version): (&str, &str)) -> bool {
+        let details = self.nodes.get(&(name.to_owned(), version.to_owned()));
+        details.is_some_and(|d| d.dev || d.development)
     }
 
     pub fn finish(&mut self) {

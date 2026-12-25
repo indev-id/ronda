@@ -19,6 +19,7 @@ use self::graph::{Graph, Manager, Node};
 use crate::catalog;
 use crate::model::Skipped;
 use crate::package::{Package, Registry, Repo, Source};
+use crate::urgency::System;
 use crate::version::Version;
 
 /// Directories with installed, generated or copied software.
@@ -57,6 +58,9 @@ pub struct Found {
     pub direct: bool,
     /// Only used to build or test.
     pub dev: bool,
+    /// Like `dev`, or installed only because a package that the project lists for
+    /// development fits what another one can work with.
+    pub development: bool,
     pub files: Vec<String>,
 }
 
@@ -109,6 +113,21 @@ pub fn detect_with(files: &Files, private: &[String]) -> Detection {
     }
     let rules = private.iter().cloned().chain(private::scopes(files));
     collector.finish(&rules.collect::<Vec<_>>())
+}
+
+/// Where the software runs, if its Dockerfiles leave no doubt.
+pub fn runs_on(files: &Files, found: &[Found], is_local: impl Fn(&str) -> bool) -> Vec<System> {
+    // Installed on the computers of users, whatever else is in the repository.
+    let desktop = ["npm:electron", "npm:@tauri-apps/cli", "npm:@tauri-apps/api"];
+    let desktop = found
+        .iter()
+        .any(|f| desktop.contains(&f.source.to_string().as_str()));
+    let files = files.iter().filter(|(path, _)| !is_local(path));
+    if !desktop && docker::is_linux(files) {
+        vec![System::Linux]
+    } else {
+        Vec::new()
+    }
 }
 
 /// Directory and file name; the directory is empty at the top.
@@ -258,6 +277,7 @@ impl Collector {
                 version: version.to_owned(),
                 direct,
                 dev,
+                development: false,
                 files: Vec::new(),
             });
         entry.direct |= direct;
@@ -277,6 +297,15 @@ impl Collector {
     fn finish(mut self, private: &[String]) -> Detection {
         self.hide_private(private);
         let mut found = self.found.into_values().collect::<Vec<_>>();
+        for package in &mut found {
+            let graphs = &self.graphs;
+            let node = (package.source.default_name(), package.version.as_str());
+            package.development = package.dev
+                || package.files.iter().all(|file| {
+                    let graph = graphs.get(file);
+                    graph.is_some_and(|graph| graph.is_for_development(node))
+                });
+        }
         merge_runtimes(&mut found);
         found.sort_by_cached_key(|f| (!f.direct, f.source.to_string(), f.version.clone()));
         let skipped = self

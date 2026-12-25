@@ -74,6 +74,7 @@ pub struct DeliveryResult {
 /// Whether a finding is worth breaking the quiet time for.
 fn interrupts(event: &Event) -> bool {
     matches!(event.kind, EventKind::Vulnerability | EventKind::Unpatched)
+        && !event.is_less_urgent()
         && (event.severity == Some(Severity::Critical) || event.is_exploited())
 }
 

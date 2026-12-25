@@ -331,6 +331,7 @@ mod tests {
             sources: Vec::new(),
             confirmed_by_maintainers: false,
             published: None,
+            less_urgent: None,
             open_ended: false,
             ranges: Vec::new(),
         };

@@ -353,30 +353,31 @@ pub fn resolve_fixes(
 /// Most urgent first: exploited, then severity, then likelihood of exploitation.
 pub fn sort_by_urgency(vulnerabilities: &mut [Vulnerability]) {
     vulnerabilities.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
+        b.urgency()
+            .cmp(&a.urgency())
             .then_with(|| b.known_exploited.cmp(&a.known_exploited))
+            .then_with(|| b.severity.cmp(&a.severity))
             .then_with(|| b.confidence.cmp(&a.confidence))
             .then_with(|| b.epss.unwrap_or(0.0).total_cmp(&a.epss.unwrap_or(0.0)))
             .then_with(|| b.id.cmp(&a.id))
     });
 }
 
-/// Security first, by severity, then end of life, then upgrades from major to
+/// Security first, by urgency, then end of life, then upgrades from major to
 /// patch. Components that are equally urgent keep the order of the configuration.
 pub fn sort_components(components: &mut [ComponentReport]) {
     components.sort_by(|a, b| {
         let exploited = |c: &ComponentReport| {
             c.vulnerabilities
                 .iter()
-                .filter(|v| v.known_exploited)
+                .filter(|v| v.known_exploited && v.less_urgent.is_none())
                 .count()
         };
         let worst = |c: &ComponentReport| {
-            let severity = c.max_severity();
+            let urgency = c.max_urgency();
             c.vulnerabilities
                 .iter()
-                .filter(|v| Some(v.severity) == severity)
+                .filter(|v| Some(v.urgency()) == urgency)
                 .count()
         };
         let ended = |c: &ComponentReport| {
@@ -387,9 +388,10 @@ pub fn sort_components(components: &mut [ComponentReport]) {
         let level = |c: &ComponentReport| c.updates.iter().map(|u| u.level).max();
         a.section()
             .cmp(&b.section())
-            .then_with(|| b.max_severity().cmp(&a.max_severity()))
+            .then_with(|| b.max_urgency().cmp(&a.max_urgency()))
             .then_with(|| (exploited(b) > 0).cmp(&(exploited(a) > 0)))
             .then_with(|| worst(b).cmp(&worst(a)))
+            .then_with(|| b.max_severity().cmp(&a.max_severity()))
             .then_with(|| ended(b).cmp(&ended(a)))
             .then_with(|| level(b).cmp(&level(a)))
     });
@@ -424,6 +426,7 @@ mod tests {
             sources: vec!["osv"],
             confirmed_by_maintainers: false,
             published: None,
+            less_urgent: None,
             open_ended: false,
             ranges: parse_ranges(ranges).unwrap_or_default(),
         }
@@ -450,6 +453,7 @@ mod tests {
         let confidence = |releases: &[Release]| {
             let mut found = [Vulnerability {
                 confidence: Confidence::Possible,
+                less_urgent: None,
                 open_ended: true,
                 published: day(10),
                 ..vulnerability("GHSA-1", &[], ">= 0.1")

@@ -7,6 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::detect::graph::Graph;
+use crate::urgency::{LessUrgent, urgency};
 use crate::version::{Level, Version, VersionRange};
 
 #[derive(
@@ -105,6 +106,9 @@ pub struct Vulnerability {
     pub confirmed_by_maintainers: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published: Option<DateTime<Utc>>,
+    /// Why it can wait for others with the same rating.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub less_urgent: Option<LessUrgent>,
     /// The only doubt is that the advisory names neither a last affected version nor
     /// a patch. That can be true, or left over from before the patch.
     #[serde(skip)]
@@ -116,6 +120,11 @@ pub struct Vulnerability {
 impl Vulnerability {
     pub fn all_ids(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.id.as_str()).chain(self.aliases.iter().map(String::as_str))
+    }
+
+    /// The severity for sorting.
+    pub fn urgency(&self) -> Severity {
+        urgency(self.severity, self.less_urgent)
     }
 
     /// Whether one of `others` is about the same vulnerability.
@@ -336,6 +345,13 @@ impl ComponentReport {
         self.vulnerabilities.iter().map(|v| v.severity).max()
     }
 
+    pub fn max_urgency(&self) -> Option<Severity> {
+        self.vulnerabilities
+            .iter()
+            .map(Vulnerability::urgency)
+            .max()
+    }
+
     pub fn section(&self) -> Section {
         if !self.vulnerabilities.is_empty() {
             Section::Security
@@ -380,6 +396,8 @@ pub struct Fixed {
     pub component: String,
     pub id: String,
     pub severity: Severity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub less_urgent: Option<LessUrgent>,
 }
 
 /// One thing to do, with everything that it solves.
@@ -412,6 +430,28 @@ pub struct Action {
 impl Action {
     pub fn severity(&self) -> Option<Severity> {
         self.fixes.iter().map(|f| f.severity).max()
+    }
+
+    pub fn urgency(&self) -> Option<Severity> {
+        let all = self.fixes.iter();
+        all.map(|f| urgency(f.severity, f.less_urgent)).max()
+    }
+
+    /// Why all of it, or a part, can wait.
+    pub fn less_urgent(&self) -> Option<String> {
+        let reasons = self.fixes.iter().filter_map(|f| f.less_urgent);
+        let count = reasons.clone().count();
+        if count == 0 {
+            return None;
+        }
+        let reasons = reasons.collect::<BTreeSet<_>>();
+        let reasons = reasons.into_iter().map(LessUrgent::as_str);
+        let reasons = reasons.collect::<Vec<_>>().join(", ");
+        Some(if count == self.fixes.len() {
+            format!("Less urgent: {reasons}")
+        } else {
+            format!("{count} of {} less urgent: {reasons}", self.fixes.len())
+        })
     }
 }
 
