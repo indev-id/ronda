@@ -3,7 +3,7 @@
 Ronda is at 0.x: it works, but commands and configuration can still change between
 minor versions. Changes that need your attention are listed first.
 
-## Unreleased
+## 0.3.0
 
 - **Better order**: what cannot reach you comes later, with the reason. That is what only
   affects another operating system, is only used locally (`local_only`) or only comes with
@@ -12,6 +12,8 @@ minor versions. Changes that need your attention are listed first.
   Dockerfiles
 - Updates of indirect packages name the most urgent ones first
 - Every chat message of a long digest starts with "Ronda"
+- JSON reports and webhooks have a new optional field, `less_urgent`
+- A broken TOML file can no longer crash a scan
 
 ## 0.2.0
 

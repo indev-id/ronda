@@ -48,7 +48,7 @@ Keep the `/data` volume. Without it, everything is sent again.
 
 | | |
 | --- | --- |
-| Tags | `0.2.0` (exact), `0.2` (with fixes), `latest` |
+| Tags | `0.3.0` (exact), `0.3` (with fixes), `latest` |
 | Platforms | `linux/amd64`, `linux/arm64` |
 | Size | About 22 MB |
 | Memory | 128 MB is enough |
