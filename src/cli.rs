@@ -20,7 +20,7 @@ use crate::package::Source;
 use crate::scan::Scanner;
 use crate::sources::Endpoints;
 use crate::state::State;
-use crate::{add, autostart, catalog, event, history, render, repository, watch};
+use crate::{add, autostart, catalog, event, group, history, render, repository, watch};
 
 const STARTER: &str = include_str!("../examples/starter.yaml");
 
@@ -69,7 +69,8 @@ enum LogFormat {
 enum Command {
     /// Create a starter configuration file.
     Init,
-    /// Add one of your repositories, by folder or address, to the configuration.
+    /// Add a repository or a whole organization, by folder or address, to the
+    /// configuration.
     Add(AddArgs),
     /// Scan the configured stack and repositories once and print a report.
     Scan(ScanArgs),
@@ -181,7 +182,8 @@ struct ReportArgs {
 
 #[derive(Debug, Args)]
 struct AddArgs {
-    /// Folder, or address as used by `git clone`.
+    /// Folder, address as used by `git clone`, or address of an organization, such
+    /// as `https://github.com/your-company`.
     #[arg(value_name = "FOLDER|URL")]
     target: String,
 
@@ -339,7 +341,28 @@ async fn add_repository(path: &Path, args: &AddArgs) -> Result<u8> {
     if std::io::stderr().is_terminal() {
         anstream::eprintln!("Reading {}…", repository.location);
     }
-    let found = repository::collect(&Http::new()?, &Endpoints::default(), &[repository], &[]).await;
+    let (http, endpoints) = (Http::new()?, Endpoints::default());
+    let is_group = matches!(repository.location, Location::Group(_));
+    let repositories = group::expand(&http, &endpoints, &[repository], &[]).await;
+    if is_group {
+        let failed = repositories.iter().find_map(|r| match &r.location {
+            Location::Group(group) => group.problem.as_ref(),
+            _ => None,
+        });
+        if let Some(problem) = failed {
+            bail!("{problem}; nothing was added");
+        }
+        std::fs::write(path, updated)
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        let count = plural(repositories.len(), "repository", "repositories");
+        anstream::println!("Added {} to {}: {count} now.", args.target, path.display());
+        for repository in &repositories {
+            anstream::println!("  {}", repository.name);
+        }
+        anstream::println!("New ones are watched as well. Run `ronda scan` to check them.");
+        return Ok(0);
+    }
+    let found = repository::collect(&http, &endpoints, &repositories, &[]).await;
     let report = &found.1[0];
     if report.direct + report.indirect == 0
         && let Some(problem) = report.problems.first()
@@ -372,19 +395,31 @@ async fn scan_selection(loaded: &mut Loaded, selection: &Selection, http: &Http)
         projects,
         components,
     } = selection;
+    let scanner = Scanner::new(
+        http.clone(),
+        loaded.config.settings.clone(),
+        Some(loaded.cache_directory()),
+    );
+    loaded.repositories = scanner
+        .expand(&loaded.components, &loaded.repositories)
+        .await;
     for name in projects {
-        ensure!(loaded.has_project(name), "no project is named `{name}`");
+        let unknown = loaded.repositories.iter().find_map(|r| match &r.location {
+            Location::Group(group) => group.problem.as_ref(),
+            _ => None,
+        });
+        match unknown {
+            Some(problem) if !loaded.has_project(name) => {
+                bail!("no project is named `{name}`; it may be in a group: {problem}")
+            }
+            _ => ensure!(loaded.has_project(name), "no project is named `{name}`"),
+        }
     }
     if !projects.is_empty() {
         let wanted = |project: Option<&String>| project.is_some_and(|p| projects.contains(p));
         loaded.components.retain(|c| wanted(c.project.as_ref()));
         loaded.repositories.retain(|r| wanted(Some(&r.project)));
     }
-    let scanner = Scanner::new(
-        http.clone(),
-        loaded.config.settings.clone(),
-        Some(loaded.cache_directory()),
-    );
     scan_with(
         &scanner,
         &loaded.components,
@@ -558,6 +593,7 @@ async fn check(args: &CheckArgs) -> Result<u8> {
         })
         .collect::<Result<Vec<_>>>()?;
     let scanner = Scanner::new(Http::new()?, settings, user_cache_directory());
+    let repositories = scanner.expand(&components, &repositories).await;
     let report = scan_with(&scanner, &components, &repositories, &[]).await?;
     print_report(&report, &args.output)?;
     Ok(exit_code(&report, args.output.fail_on, true))
@@ -581,6 +617,9 @@ fn validate(path: &Path, allow_missing_env: bool) -> Result<u8> {
         Scope::Full
     };
     let loaded = config::load(path, scope)?;
+    let is_group = |r: &&Repository| matches!(r.location, Location::Group(_));
+    let groups = loaded.repositories.iter().filter(is_group).count();
+    let single = loaded.repositories.len() - groups;
     anstream::println!(
         "{} is valid: {}{}{}, {}.",
         path.display(),
@@ -589,10 +628,14 @@ fn validate(path: &Path, allow_missing_env: bool) -> Result<u8> {
             0 => String::new(),
             count => format!(" ({})", plural(count, "project", "projects")),
         },
-        match loaded.repositories.len() {
-            0 => String::new(),
-            count => format!(", {}", plural(count, "repository", "repositories")),
-        },
+        [
+            (single, "repository", "repositories"),
+            (groups, "group of repositories", "groups of repositories"),
+        ]
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, many)| format!(", {}", plural(count, one, many)))
+        .collect::<String>(),
         plural(
             loaded.channels.len(),
             "notification channel",

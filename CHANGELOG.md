@@ -3,8 +3,10 @@
 Ronda is at 0.x: it works, but commands and configuration can still change between
 minor versions. Changes that need your attention are listed first.
 
-## 0.3.0
+## Unreleased
 
+- **Whole organizations**: `group: https://github.com/your-company` watches all repositories
+  of a GitHub organization, a GitLab group or an account, also new ones
 - **Tables**: messages in Slack, email and Mattermost show upgrades, vulnerabilities and new
   versions as tables
 

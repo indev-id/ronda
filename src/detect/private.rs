@@ -112,7 +112,8 @@ pub fn matches(pattern: &str, source: &str) -> bool {
     covers(&pattern, &source) || covers(&pattern, name)
 }
 
-fn covers(pattern: &str, text: &str) -> bool {
+/// `*` in `pattern` stands for anything; both must be in lower case.
+pub fn covers(pattern: &str, text: &str) -> bool {
     let Some((start, rest)) = pattern.split_once('*') else {
         return pattern == text;
     };

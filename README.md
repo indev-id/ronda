@@ -87,6 +87,37 @@ ronda add ../backend
 ronda todo
 ```
 
+<details>
+<summary><b>Private repositories</b>, or your whole organization</summary>
+
+<br>
+
+Give Ronda a token that can only read. On GitHub, create a
+[fine-grained token](https://github.com/settings/personal-access-tokens/new) with
+*Contents: read-only* and put it into a `.env` file next to `ronda.yaml`:
+
+```bash
+GITHUB_TOKEN=your-token
+```
+
+Then add one repository, or all of them at once:
+
+```yaml
+repositories:
+  - url: https://github.com/your-company/backend    # one repository
+
+  - group: https://github.com/your-company          # all of them, also new ones
+    skip: [playground]
+
+  - group: https://gitlab.com/your-group            # GitLab, including subgroups
+    token: ${GITLAB_TOKEN}
+```
+
+The token is only sent to the host of the repository. Keep `.env` out of git.
+[Tokens for every host](docs/configuration.md#private-repositories)
+
+</details>
+
 **3. Get notified.** Add a channel to `ronda.yaml`:
 
 ```yaml
@@ -120,7 +151,8 @@ macOS asks. Missed it? It's in **System Settings → Notifications → Ronda**.
 </details>
 
 **Tip:** set `GITHUB_TOKEN` to a [token without permissions](https://github.com/settings/personal-access-tokens/new).
-It's optional, but GitHub then allows 5,000 requests an hour instead of 60.
+It's optional, but GitHub then allows 5,000 requests an hour instead of 60. The token for
+private repositories does that too.
 
 ## Where it can notify you
 
@@ -194,7 +226,7 @@ Private repositories and several projects in one file work too:
 | Command | What it does |
 | --- | --- |
 | `ronda check .` | Look at a folder, an address or `SOURCE@VERSION`, no config needed |
-| `ronda add FOLDER\|URL` | Watch a repository |
+| `ronda add FOLDER\|URL` | Watch a repository, or a whole organization |
 | `ronda todo` | What changed and what to do next |
 | `ronda scan` | Everything; `--fail-on high` fails a CI job |
 | `ronda report` | Full report as Markdown |

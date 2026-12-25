@@ -8,7 +8,7 @@ pub mod graph;
 mod javascript;
 mod jvm;
 mod other;
-mod private;
+pub mod private;
 mod python;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};

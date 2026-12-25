@@ -290,10 +290,12 @@ fn versions<'a>(known: &'a Known, report: &'a Report) -> impl Iterator<Item = &'
 fn verdict(known: &Known, report: &Report) -> Option<bool> {
     let in_use = versions(known, report).collect::<Vec<_>>();
     if in_use.is_empty() {
-        let unread = report
-            .repositories
-            .iter()
-            .any(|r| Some(&r.project) == known.project.as_ref() && !r.problems.is_empty());
+        let of_project = |project: &String| Some(project) == known.project.as_ref();
+        let is_read = report.repositories.iter().any(|r| of_project(&r.project));
+        // It may belong to the group that could not be listed.
+        let unread = report.repositories.iter().any(|r| {
+            !r.problems.is_empty() && (of_project(&r.project) || (r.is_group && !is_read))
+        });
         return (!unread).then_some(true);
     }
     let failed = report.errors.iter().any(|e| e.source == "osv")

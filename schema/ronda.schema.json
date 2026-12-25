@@ -1046,7 +1046,7 @@
       ]
     },
     "RepositoryConfig": {
-      "description": "A repository whose dependencies are detected at every scan. Set exactly one of\n`path` and `url`.",
+      "description": "A repository, or a group of them, whose dependencies are detected at every scan.\nSet exactly one of `path`, `url` and `group`.",
       "type": "object",
       "properties": {
         "branch": {
@@ -1069,6 +1069,13 @@
             "type": "string"
           }
         },
+        "group": {
+          "description": "Address of a GitHub organization, a GitLab group or an account, e.g.\n`https://github.com/your-company`. All its repositories are watched, also\nnew ones. Forks, archived and empty ones are left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ignore": {
           "description": "Vulnerabilities that were reviewed and do not apply.",
           "type": "array",
@@ -1085,7 +1092,7 @@
           }
         },
         "name": {
-          "description": "Unique name, shown in reports and messages. Defaults to the name of the\nfolder or repository.",
+          "description": "Unique name, shown in reports and messages. Defaults to the name of the\nfolder or repository. Repositories of a group have their own names.",
           "type": [
             "string",
             "null"
@@ -1125,6 +1132,14 @@
           ],
           "items": {
             "$ref": "#/$defs/System"
+          }
+        },
+        "skip": {
+          "description": "Repositories of the `group` to leave out, by name. `*` stands for anything.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
           }
         },
         "token": {

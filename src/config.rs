@@ -15,6 +15,7 @@ use serde_yaml_ng::Value;
 
 use crate::catalog;
 use crate::event::Event;
+use crate::group::Group;
 use crate::model::{Severity, qualified};
 use crate::package::{Package, Registry, Repo, Source};
 use crate::repository::expand_home;
@@ -95,19 +96,26 @@ pub struct ProjectConfig {
     pub notifications: Vec<Channel>,
 }
 
-/// A repository whose dependencies are detected at every scan. Set exactly one of
-/// `path` and `url`.
+/// A repository, or a group of them, whose dependencies are detected at every scan.
+/// Set exactly one of `path`, `url` and `group`.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RepositoryConfig {
     /// Unique name, shown in reports and messages. Defaults to the name of the
-    /// folder or repository.
+    /// folder or repository. Repositories of a group have their own names.
     #[schemars(regex(pattern = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"))]
     pub name: Option<String>,
     /// Folder on this machine, relative to this file.
     pub path: Option<String>,
     /// Address of the repository, as used by `git clone`.
     pub url: Option<String>,
+    /// Address of a GitHub organization, a GitLab group or an account, e.g.
+    /// `https://github.com/your-company`. All its repositories are watched, also
+    /// new ones. Forks, archived and empty ones are left out.
+    pub group: Option<String>,
+    /// Repositories of the `group` to leave out, by name. `*` stands for anything.
+    #[serde(default)]
+    pub skip: Vec<String>,
     /// Branch or tag to read. Defaults to the default branch. Only with `url`.
     pub branch: Option<String>,
     /// Access token for a private repository, e.g. `${BACKEND_TOKEN}`. For
@@ -601,12 +609,15 @@ pub enum Location {
         token: Option<Secret>,
         provider: Option<Provider>,
     },
+    /// Replaced by its repositories before they are read.
+    Group(Group),
 }
 
 impl fmt::Display for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Folder(path) => write!(f, "{}", path.display()),
+            Self::Group(group) => group.fmt(f),
             Self::Remote { repo, branch, .. } => {
                 f.write_str(&repo.url())?;
                 branch.as_ref().map_or(Ok(()), |b| write!(f, " ({b})"))
@@ -622,6 +633,8 @@ pub struct Repository {
     /// The project its components are reported under.
     pub project: String,
     pub location: Location,
+    /// Found in a group, not named in the configuration.
+    pub in_group: bool,
     pub dev_dependencies: bool,
     pub exclude: Vec<String>,
     pub local_only: Vec<String>,
@@ -634,8 +647,31 @@ pub struct Repository {
 impl RepositoryConfig {
     /// `settings` must already contain the rules of the project.
     pub fn resolve(&self, settings: &Settings) -> Result<Repository> {
-        let (location, default_name) = match (&self.path, &self.url) {
-            (Some(path), None) => {
+        ensure!(
+            self.skip.is_empty() || self.group.is_some(),
+            "`skip` is only for a `group`; use `exclude` for files and folders"
+        );
+        let token = self.token.clone().filter(|t| !t.expose().is_empty());
+        let shared = settings.github_token.as_ref();
+        let (location, default_name) = match (&self.path, &self.url, &self.group) {
+            (None, None, Some(group)) => {
+                ensure!(
+                    self.branch.is_none(),
+                    "`branch` is only for a `url`; a group is read from the default branches"
+                );
+                let (host, path) = Group::parse(group)?;
+                let group = Group {
+                    token: token.or_else(|| shared.filter(|_| host == "github.com").cloned()),
+                    host,
+                    path,
+                    provider: self.provider,
+                    skip: self.skip.clone(),
+                    problem: None,
+                };
+                let name = group.name().to_owned();
+                (Location::Group(group), Some(name))
+            }
+            (Some(path), None, None) => {
                 ensure!(!path.is_empty(), "`path` is empty");
                 ensure!(
                     self.branch.is_none() && self.token.is_none() && self.provider.is_none(),
@@ -645,7 +681,7 @@ impl RepositoryConfig {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 (Location::Folder(path), name)
             }
-            (None, Some(url)) => {
+            (None, Some(url), None) => {
                 let repo = Repo::from_clone_url(url)?;
                 if let Some(branch) = &self.branch {
                     ensure!(
@@ -657,8 +693,7 @@ impl RepositoryConfig {
                         "`branch` contains characters that are not supported: `{branch}`"
                     );
                 }
-                let token = self.token.clone().filter(|t| !t.expose().is_empty());
-                let shared = settings.github_token.as_ref().filter(|_| repo.is_github());
+                let shared = shared.filter(|_| repo.is_github());
                 let name = repo.name().to_owned();
                 let location = Location::Remote {
                     token: token.or_else(|| shared.cloned()),
@@ -668,8 +703,10 @@ impl RepositoryConfig {
                 };
                 (location, Some(name))
             }
-            (Some(_), Some(_)) => bail!("set either `path` or `url`, not both"),
-            (None, None) => bail!("set `path` (a folder) or `url` (a git repository)"),
+            (None, None, None) => bail!(
+                "set `path` (a folder), `url` (a git repository) or `group` (an organization)"
+            ),
+            _ => bail!("set only one of `path`, `url` and `group`"),
         };
         let name = match (&self.name, default_name) {
             (Some(name), _) => name.clone(),
@@ -681,6 +718,7 @@ impl RepositoryConfig {
             project: self.project.clone().unwrap_or_else(|| name.clone()),
             name,
             location,
+            in_group: false,
             dev_dependencies: self.dev_dependencies,
             exclude: self.exclude.clone(),
             local_only: self.local_only.clone(),
@@ -1276,7 +1314,10 @@ impl Config {
                 for name in projects {
                     ensure!(
                         self.projects.iter().any(|p| p.name == *name)
-                            || repositories.iter().any(|r| r.project == *name),
+                            // What groups contain is not known yet.
+                            || repositories.iter().any(|r| {
+                                r.project == *name || matches!(r.location, Location::Group(_))
+                            }),
                         "{at}: no project is named `{name}`"
                     );
                 }
