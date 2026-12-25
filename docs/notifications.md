@@ -25,6 +25,27 @@ end-of-life page, or for a failed check the page to look at by hand.
 Channels at the top level get the findings of all [projects](configuration.md#projects).
 Channels inside a project only get the findings of that project.
 
+## The report as a file
+
+Email, Discord, Telegram and Slack can also get the full report as a Markdown file:
+
+```yaml
+notifications:
+  - type: discord
+    webhook_url: ${DISCORD_WEBHOOK_URL}
+    attach_report: true
+```
+
+- It comes with a message about new findings, never alone, and shows everything the last
+  scan found, not just the news. `min_severity` and `events` do not shorten it.
+- A channel for some `projects` or `components`, or inside a project, gets a report about
+  only those.
+- [Slack](#slack) needs two more settings. Teams, Mattermost and Google Chat take no files
+  from webhooks.
+- If only the file fails, Ronda says so and does not repeat the message.
+
+## Try a channel
+
 Keep secrets out of the file with `${NAME}`, then try a channel:
 
 ```bash
@@ -139,6 +160,23 @@ one to a channel.
 notifications:
   - type: slack
     webhook_url: ${SLACK_WEBHOOK_URL}
+```
+
+To also get [the report as a file](#the-report-as-a-file), Slack wants a bot token, because
+its webhooks take no files:
+
+1. In the same app, open *OAuth & Permissions*, add the bot scope `files:write`, and install
+   the app again. Copy the *Bot User OAuth Token*.
+2. In Slack, write `/invite @your-app` in the channel. The channel ID is at the bottom of the
+   channel's details.
+
+```yaml
+notifications:
+  - type: slack
+    webhook_url: ${SLACK_WEBHOOK_URL}
+    attach_report: true
+    bot_token: ${SLACK_BOT_TOKEN}
+    channel_id: C0123456789
 ```
 
 ## Microsoft Teams

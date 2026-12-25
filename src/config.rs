@@ -375,6 +375,17 @@ channels! {
     /// Slack incoming webhook.
     Slack {
         webhook_url: Secret,
+        /// Also send the full report as a Markdown file. Needs `bot_token` and
+        /// `channel_id`, because webhooks of Slack take no files.
+        #[serde(default)]
+        attach_report: bool,
+        /// Bot token of the Slack app (`xoxb-...`) with the scope `files:write`.
+        /// Only used for the file.
+        #[serde(default)]
+        bot_token: Option<Secret>,
+        /// Channel for the file, e.g. `C0123456789`. The app must be in it.
+        #[serde(default)]
+        channel_id: Option<String>,
     }
     /// Microsoft Teams webhook created with the Workflows app.
     Teams {
@@ -383,6 +394,9 @@ channels! {
     /// Discord channel webhook.
     Discord {
         webhook_url: Secret,
+        /// Also send the full report as a Markdown file.
+        #[serde(default)]
+        attach_report: bool,
     }
     /// Telegram bot.
     Telegram {
@@ -393,6 +407,9 @@ channels! {
         /// Topic inside a forum group.
         #[serde(default)]
         thread_id: Option<i64>,
+        /// Also send the full report as a Markdown file.
+        #[serde(default)]
+        attach_report: bool,
     }
     /// Email through an SMTP server.
     Email {
@@ -410,6 +427,9 @@ channels! {
         from: String,
         #[schemars(length(min = 1))]
         to: Vec<String>,
+        /// Also send the full report as a Markdown file.
+        #[serde(default)]
+        attach_report: bool,
     }
     /// Mattermost incoming webhook.
     Mattermost {
@@ -528,8 +548,17 @@ impl Channel {
             Ok(())
         };
         match self {
-            Self::Slack(Slack { webhook_url, .. })
-            | Self::Teams(Teams { webhook_url, .. })
+            Self::Slack(slack) => {
+                let given = |value: Option<&str>| value.is_some_and(|v| !v.trim().is_empty());
+                let token = given(slack.bot_token.as_ref().map(Secret::expose));
+                ensure!(
+                    !slack.attach_report || (token && given(slack.channel_id.as_deref())),
+                    "`attach_report` needs `bot_token` and `channel_id`, because webhooks of \
+                     Slack take no files"
+                );
+                check_url(&slack.webhook_url)
+            }
+            Self::Teams(Teams { webhook_url, .. })
             | Self::Discord(Discord { webhook_url, .. })
             | Self::Mattermost(Mattermost { webhook_url, .. })
             | Self::GoogleChat(GoogleChat { webhook_url, .. }) => check_url(webhook_url),

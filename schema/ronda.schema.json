@@ -54,6 +54,30 @@
           "description": "Slack incoming webhook.",
           "type": "object",
           "properties": {
+            "attach_report": {
+              "description": "Also send the full report as a Markdown file. Needs `bot_token` and\n`channel_id`, because webhooks of Slack take no files.",
+              "type": "boolean",
+              "default": false
+            },
+            "bot_token": {
+              "description": "Bot token of the Slack app (`xoxb-...`) with the scope `files:write`.\nOnly used for the file.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Secret"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channel_id": {
+              "description": "Channel for the file, e.g. `C0123456789`. The app must be in it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
             "components": {
               "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
               "type": [
@@ -196,6 +220,11 @@
           "description": "Discord channel webhook.",
           "type": "object",
           "properties": {
+            "attach_report": {
+              "description": "Also send the full report as a Markdown file.",
+              "type": "boolean",
+              "default": false
+            },
             "components": {
               "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
               "type": [
@@ -267,6 +296,11 @@
           "description": "Telegram bot.",
           "type": "object",
           "properties": {
+            "attach_report": {
+              "description": "Also send the full report as a Markdown file.",
+              "type": "boolean",
+              "default": false
+            },
             "bot_token": {
               "description": "Token from @BotFather.",
               "$ref": "#/$defs/Secret"
@@ -353,6 +387,11 @@
           "description": "Email through an SMTP server.",
           "type": "object",
           "properties": {
+            "attach_report": {
+              "description": "Also send the full report as a Markdown file.",
+              "type": "boolean",
+              "default": false
+            },
             "components": {
               "description": "Only send findings about these component names. Defaults to all.\n`project/name` selects a component of one project.",
               "type": [
