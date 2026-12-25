@@ -3,9 +3,10 @@
 
 use std::cmp::Reverse;
 
+use super::Digest;
 use crate::config::EventKind;
 use crate::event::{Event, plural};
-use crate::model::{Action, Severity, truncate, with_version};
+use crate::model::{Action, Confidence, Severity, truncate, with_version};
 use crate::render::{count_severities, gains};
 
 const ACTIONS: usize = 5;
@@ -15,15 +16,79 @@ const ALL_VULNERABILITIES: usize = 5;
 const UPDATES: usize = 8;
 const ERRORS: usize = 5;
 const MAX_TITLE: usize = 110;
+const MAX_NOTE: usize = 160;
 
 #[derive(Debug, Default)]
 pub struct Block {
     pub icon: &'static str,
     pub heading: &'static str,
     pub numbered: bool,
+    /// For tables; every item has a cell for each.
+    pub columns: &'static [&'static str],
     pub items: Vec<Item>,
     /// What was left out, and where to find it.
     pub more: Option<String>,
+}
+
+impl Block {
+    pub fn without_items(&self) -> Self {
+        Self {
+            icon: self.icon,
+            heading: self.heading,
+            numbered: self.numbered,
+            columns: self.columns,
+            ..Self::default()
+        }
+    }
+}
+
+const TODO: &[&str] = &["#", "What to do", "Change", "Fixes", "Note"];
+const PROBLEMS: &[&str] = &[
+    "Severity",
+    "Software",
+    "Vulnerability",
+    "Problem",
+    "Fixed in",
+    "Note",
+];
+const RELEASES: &[&str] = &["Software", "New version", "Change", "Note"];
+const OTHERS: &[&str] = &["Software", "Problem", "Note"];
+
+#[derive(Debug, Default)]
+pub struct Cell {
+    pub text: String,
+    pub url: Option<String>,
+    /// Shows `text` as a rating.
+    pub severity: Option<Severity>,
+}
+
+impl Cell {
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    fn link(text: impl Into<String>, url: Option<&String>) -> Self {
+        Self {
+            url: url.cloned(),
+            ..Self::new(text)
+        }
+    }
+
+    fn rating(severity: Option<Severity>) -> Self {
+        let name = severity.map_or("", Severity::as_str);
+        let (first, rest) = name.split_at(name.len().min(1));
+        Self {
+            severity,
+            ..Self::new(first.to_uppercase() + rest)
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -35,6 +100,8 @@ pub struct Item {
     /// Where `text` leads, or `lead` if there is no text.
     pub url: Option<String>,
     pub detail: String,
+    /// The same as a row, see `Block::columns`.
+    pub cells: Vec<Cell>,
 }
 
 /// Keeps the first `shown` items; `command` shows the others.
@@ -201,6 +268,19 @@ pub fn blocks(findings: &[Event], actions: &[Action]) -> Vec<Block> {
         text: truncate(&event.title, MAX_TITLE),
         url: event.url.clone(),
         detail: event.detail.clone(),
+        cells: Vec::new(),
+    };
+    let problem = |event: &Event| Item {
+        cells: problem_cells(event, name(event)),
+        ..item(event)
+    };
+    let other = |event: &Event| Item {
+        cells: vec![
+            Cell::new(name(event)),
+            Cell::link(truncate(&event.title, MAX_TITLE), event.url.as_ref()),
+            Cell::new(truncate(&event.detail, MAX_NOTE)),
+        ],
+        ..item(event)
     };
     let of = |kind: EventKind| findings.iter().filter(move |e| e.kind == kind);
 
@@ -208,8 +288,23 @@ pub fn blocks(findings: &[Event], actions: &[Action]) -> Vec<Block> {
         .iter()
         .map(|action| action_item(action, findings, single))
         .collect::<Vec<_>>();
-    todo.extend(uncovered(findings, actions).into_iter().map(item));
-    let (todo, more_todo) = cap(todo, ACTIONS, "`ronda todo`");
+    todo.extend(uncovered(findings, actions).into_iter().map(|event| Item {
+        cells: vec![
+            Cell::default(),
+            Cell::link(
+                truncate(&format!("{}: {}", name(event), event.title), MAX_NOTE),
+                event.url.as_ref(),
+            ),
+            Cell::default(),
+            Cell::default(),
+            Cell::new(truncate(&event.detail, MAX_NOTE)),
+        ],
+        ..item(event)
+    }));
+    let (mut todo, more_todo) = cap(todo, ACTIONS, "`ronda todo`");
+    for (index, item) in todo.iter_mut().enumerate() {
+        item.cells[0] = Cell::new((index + 1).to_string());
+    }
 
     let mut holes = of(EventKind::Vulnerability).collect::<Vec<_>>();
     holes.sort_by_key(|e| Reverse((!e.is_less_urgent(), e.is_exploited(), e.severity)));
@@ -222,15 +317,16 @@ pub fn blocks(findings: &[Event], actions: &[Action]) -> Vec<Block> {
     let hidden = count_severities(&hidden.collect::<Vec<_>>());
 
     let (errors, more_errors) = cap(
-        of(EventKind::ScanError).map(item).collect(),
+        of(EventKind::ScanError).map(other).collect(),
         ERRORS,
         "`ronda scan`",
     );
     let (releases, more_releases) =
         cap(releases(findings, actions, &name), UPDATES, "`ronda scan`");
-    let plain = |icon, heading, items| Block {
+    let plain = |icon, heading, columns, items| Block {
         icon,
         heading,
+        columns,
         items,
         ..Block::default()
     };
@@ -238,21 +334,23 @@ pub fn blocks(findings: &[Event], actions: &[Action]) -> Vec<Block> {
         plain(
             "🚨",
             "No patch yet",
-            of(EventKind::Unpatched).map(item).collect(),
+            PROBLEMS,
+            of(EventKind::Unpatched).map(problem).collect(),
         ),
         plain(
             "✅",
             "Patch released",
+            PROBLEMS,
             findings
                 .iter()
                 .filter(|e| e.follows.is_some())
-                .map(item)
+                .map(problem)
                 .collect(),
         ),
         Block {
             numbered: true,
             more: more_todo,
-            ..plain("🛡️", "Do this next", todo)
+            ..plain("🛡️", "Do this next", TODO, todo)
         },
         Block {
             more: (!hidden.is_empty()).then(|| format!("… and {hidden} more: `ronda scan`")),
@@ -263,20 +361,89 @@ pub fn blocks(findings: &[Event], actions: &[Action]) -> Vec<Block> {
                 } else {
                     "Worst vulnerabilities"
                 },
-                holes[..shown].iter().map(|e| item(e)).collect(),
+                PROBLEMS,
+                holes[..shown].iter().map(|e| problem(e)).collect(),
             )
         },
-        plain("⏳", "End of life", of(EventKind::Eol).map(item).collect()),
+        plain(
+            "⏳",
+            "End of life",
+            OTHERS,
+            of(EventKind::Eol).map(other).collect(),
+        ),
         Block {
             more: more_releases,
-            ..plain("⬆️", "New versions", releases)
+            ..plain("⬆️", "New versions", RELEASES, releases)
         },
         Block {
             more: more_errors,
-            ..plain("⚠️", "Not checked completely", errors)
+            ..plain("⚠️", "Not checked completely", OTHERS, errors)
         },
     ];
     blocks.into_iter().filter(|b| !b.items.is_empty()).collect()
+}
+
+fn problem_cells(event: &Event, name: String) -> Vec<Cell> {
+    let mut cells = vec![Cell::rating(event.severity), Cell::new(name)];
+    let Some(vulnerability) = &event.vulnerability else {
+        cells.push(Cell::default());
+        cells.push(Cell::link(
+            truncate(&event.title, MAX_TITLE),
+            event.url.as_ref(),
+        ));
+        cells.push(Cell::default());
+        cells.push(Cell::new(truncate(&event.detail, MAX_NOTE)));
+        return cells;
+    };
+    let mut note = Vec::new();
+    if vulnerability.known_exploited {
+        note.push("already exploited".to_owned());
+    }
+    if vulnerability.is_unpatched() && vulnerability.confirmed_by_maintainers {
+        note.push("confirmed by the maintainers".to_owned());
+    }
+    if vulnerability.confidence == Confidence::Possible {
+        note.push("unconfirmed, check the advisory".to_owned());
+    }
+    if let Some(reason) = vulnerability.less_urgent {
+        note.push(format!("less urgent: {}", reason.as_str()));
+    }
+    // A released patch is named by the event, and may be newer than the first one.
+    let fixed = match (&event.version, &vulnerability.fixed_in) {
+        (Some(version), _) => version.clone(),
+        (None, version) => version
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    };
+    let release = event.url.as_ref().filter(|url| **url != vulnerability.url);
+    cells.push(Cell::link(&vulnerability.id, Some(&vulnerability.url)));
+    cells.push(Cell::new(truncate(&vulnerability.summary, MAX_TITLE)));
+    cells.push(Cell::link(fixed, release));
+    cells.push(Cell::new(note.join(", ")));
+    cells
+}
+
+/// What a reader wants to know before the tables.
+pub fn facts(digest: &Digest) -> Vec<(&'static str, String)> {
+    if digest.findings.is_empty() {
+        return Vec::new();
+    }
+    let mut facts = Vec::new();
+    if let Some(project) = only_project(&digest.findings) {
+        facts.push(("Project", project.to_owned()));
+    }
+    let holes = digest
+        .findings
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::Vulnerability | EventKind::Unpatched));
+    let holes = holes.filter_map(|e| e.severity).collect::<Vec<_>>();
+    if !holes.is_empty() {
+        facts.push(("Vulnerabilities", count_severities(&holes)));
+    }
+    let time = digest.generated_at.format("%-d %b %Y, %H:%M UTC");
+    facts.push(("Checked", time.to_string()));
+    facts
 }
 
 fn action_item(action: &Action, findings: &[Event], single: bool) -> Item {
@@ -286,6 +453,15 @@ fn action_item(action: &Action, findings: &[Event], single: bool) -> Item {
     }
     detail.push(format!("{} change", action.level.as_str()));
     let gains = gains(action, count_severities);
+    let mut note = Vec::new();
+    if action.known_exploited {
+        note.push("already exploited".to_owned());
+    }
+    if gains.is_empty() {
+        note.extend(action.notes.first().cloned());
+    }
+    note.extend(action.less_urgent().map(|t| t.replace("Less", "less")));
+    let fixes = gains.strip_prefix("fixes ").unwrap_or(&gains).to_owned();
     if gains.is_empty() {
         detail.extend(action.notes.first().cloned());
     } else {
@@ -298,12 +474,21 @@ fn action_item(action: &Action, findings: &[Event], single: bool) -> Item {
                 change.name == event.component && event.version.as_ref() == Some(&change.to)
             })
     });
+    let lead = match &action.project {
+        Some(project) if !single => format!("{project}: {}", action.title),
+        _ => action.title.clone(),
+    };
+    let url = release.and_then(|event| event.url.clone());
     Item {
-        lead: match &action.project {
-            Some(project) if !single => format!("{project}: {}", action.title),
-            _ => action.title.clone(),
-        },
-        url: release.and_then(|event| event.url.clone()),
+        cells: vec![
+            Cell::default(),
+            Cell::link(truncate(&lead, MAX_NOTE), url.as_ref()),
+            Cell::new(action.level.as_str()),
+            Cell::new(truncate(&fixes, MAX_NOTE)),
+            Cell::new(truncate(&note.join(", "), MAX_NOTE)),
+        ],
+        lead,
+        url,
         detail: detail.join(", "),
         ..Item::default()
     }
@@ -323,6 +508,19 @@ fn releases(findings: &[Event], actions: &[Action], name: &dyn Fn(&Event) -> Str
             })
         })
         .map(|event| Item {
+            cells: vec![
+                Cell::new(name(event)),
+                Cell::link(
+                    event.version.as_ref().unwrap_or(&event.title),
+                    event.url.as_ref(),
+                ),
+                Cell::new(match event.kind {
+                    EventKind::Major => "major",
+                    EventKind::Minor => "minor",
+                    _ => "patch",
+                }),
+                Cell::new(event.detail.clone()),
+            ],
             lead: name(event),
             text: event.title.clone(),
             url: event.url.clone(),

@@ -1,7 +1,7 @@
 //! Renders a digest in the markup of each platform.
 
 use super::Digest;
-use super::message::{Item, blocks};
+use super::message::{Block, Item, blocks};
 use crate::model::{Severity, truncate};
 
 const MAX_DETAIL: usize = 160;
@@ -36,7 +36,7 @@ impl Markup {
         }
     }
 
-    fn bold(self, escaped: &str) -> String {
+    pub fn bold(self, escaped: &str) -> String {
         match self {
             Self::Slack => format!("*{escaped}*"),
             Self::Markdown => format!("**{escaped}**"),
@@ -62,8 +62,7 @@ impl Markup {
     }
 
     pub fn link(self, escaped: &str, url: &str) -> String {
-        let safe = url.starts_with("https://") || url.starts_with("http://");
-        if !safe || url.contains(['<', '>', '"', '|', ' ', '(', ')']) {
+        if !is_safe(url) {
             return escaped.to_owned();
         }
         match self {
@@ -75,7 +74,13 @@ impl Markup {
     }
 }
 
-fn dot(severity: Severity) -> &'static str {
+/// Whether a link can be shown without breaking the markup or running anything.
+pub fn is_safe(url: &str) -> bool {
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    web && !url.contains(['<', '>', '"', '|', ' ', '(', ')'])
+}
+
+pub fn dot(severity: Severity) -> &'static str {
     match severity {
         Severity::Critical => "🔴",
         Severity::High => "🟠",
@@ -114,19 +119,22 @@ pub fn lines(digest: &Digest, markup: Markup) -> Vec<String> {
     let mut lines = vec![markup.bold(&markup.escape(&digest.title))];
     for block in blocks(&digest.findings, &digest.actions) {
         lines.push(String::new());
-        lines.push(format!("{} {}", block.icon, markup.bold(block.heading)));
-        for (index, item) in block.items.iter().enumerate() {
-            let marker = match item.severity {
-                _ if block.numbered => format!("{}.", index + 1),
-                Some(severity) => dot(severity).to_owned(),
-                None => "•".to_owned(),
-            };
-            lines.push(line(item, &marker, markup));
-        }
-        if let Some(more) = &block.more {
-            lines.push(markup.code(more));
-        }
+        lines.extend(block_lines(&block, markup));
     }
+    lines
+}
+
+pub fn block_lines(block: &Block, markup: Markup) -> Vec<String> {
+    let mut lines = vec![format!("{} {}", block.icon, markup.bold(block.heading))];
+    for (index, item) in block.items.iter().enumerate() {
+        let marker = match item.severity {
+            _ if block.numbered => format!("{}.", index + 1),
+            Some(severity) => dot(severity).to_owned(),
+            None => "•".to_owned(),
+        };
+        lines.push(line(item, &marker, markup));
+    }
+    lines.extend(block.more.as_ref().map(|more| markup.code(more)));
     lines
 }
 

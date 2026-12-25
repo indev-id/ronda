@@ -9,7 +9,8 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use super::Digest;
 use super::format::{Markup, lines};
-use super::message::{Item, blocks};
+use super::message::{Block, Cell, blocks};
+use super::table::{grid, is_wide};
 use crate::config::{Email, Encryption};
 use crate::model::Severity;
 
@@ -61,14 +62,11 @@ fn html(digest: &Digest) -> String {
             "<tr><td style=\"padding:24px 28px 4px;font-size:16px;font-weight:700\">{}</td></tr>",
             block.heading
         );
-        for (index, item) in block.items.iter().enumerate() {
-            let number = block.numbered.then_some(index + 1);
-            let _ = write!(
-                body,
-                "<tr><td style=\"padding:10px 28px;border-bottom:1px solid {LINE}\">{}</td></tr>",
-                html_item(item, number)
-            );
-        }
+        let _ = write!(
+            body,
+            "<tr><td style=\"padding:8px 28px 4px\"><div style=\"overflow-x:auto\">{}</div></td></tr>",
+            html_table(&block)
+        );
         if let Some(more) = &block.more {
             let _ = write!(
                 body,
@@ -82,10 +80,10 @@ fn html(digest: &Digest) -> String {
          <meta name=\"viewport\" content=\"width=device-width\">\
          <meta name=\"color-scheme\" content=\"light\"></head>\
          <body style=\"margin:0;padding:0;background:#f5f7fa\">\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\">\
-         <tr><td align=\"center\" style=\"padding:24px 12px\">\
          <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-         style=\"max-width:620px;background:#ffffff;border:1px solid {LINE};border-radius:8px;\
+         style=\"table-layout:fixed\"><tr><td align=\"center\" style=\"padding:24px 12px\">\
+         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
+         style=\"table-layout:fixed;max-width:820px;background:#ffffff;border:1px solid {LINE};border-radius:8px;\
          text-align:left;color:{TEXT};font:15px/1.5 -apple-system,'Segoe UI',Roboto,Arial,sans-serif\">\
          <tr><td style=\"padding:24px 28px 20px;background:#ecf9fb;border-radius:8px 8px 0 0\">\
          <div style=\"font-size:14px;font-weight:700\">Ronda\
@@ -100,47 +98,59 @@ fn html(digest: &Digest) -> String {
     )
 }
 
-fn html_item(item: &Item, number: Option<usize>) -> String {
-    let escape = |text: &str| Markup::Html.escape(text);
-    let link = |text: &str| match &item.url {
+fn html_table(block: &Block) -> String {
+    let (columns, rows) = grid(block);
+    let mut html = String::from(
+        "<table cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"min-width:560px;\
+         border-collapse:collapse;font-size:13px;line-height:1.45\"><tr>",
+    );
+    for column in &columns {
+        let _ = write!(
+            html,
+            "<th align=\"left\" style=\"padding:7px 10px;border:1px solid {LINE};\
+             background:#f5f7fa;white-space:nowrap\">{column}</th>"
+        );
+    }
+    html.push_str("</tr>");
+    for row in rows {
+        html.push_str("<tr>");
+        for (column, cell) in columns.iter().zip(row) {
+            let wrap = if is_wide(column) || cell.text.len() > 40 {
+                ""
+            } else {
+                ";white-space:nowrap"
+            };
+            let _ = write!(
+                html,
+                "<td valign=\"top\" style=\"padding:7px 10px;border:1px solid {LINE}{wrap}\">{}</td>",
+                html_cell(cell)
+            );
+        }
+        html.push_str("</tr>");
+    }
+    html + "</table>"
+}
+
+fn html_cell(cell: &Cell) -> String {
+    let text = Markup::Html.escape(&cell.text);
+    if cell.is_empty() {
+        return format!("<span style=\"color:{MUTED}\">-</span>");
+    }
+    if let Some(severity) = cell.severity {
+        let (color, background) = colors(severity);
+        return format!(
+            "<span style=\"display:inline-block;padding:1px 7px;border-radius:4px;font-size:12px;\
+             font-weight:700;color:{color};background:{background}\">{text}</span>"
+        );
+    }
+    match &cell.url {
         Some(url) => {
             Markup::Html
-                .link(&escape(text), url)
+                .link(&text, url)
                 .replacen("<a ", "<a style=\"color:#0b6e99\" ", 1)
         }
-        None => escape(text),
-    };
-    let mut html = String::new();
-    if let Some(severity) = item.severity.filter(|_| number.is_none()) {
-        let (text, background) = colors(severity);
-        let _ = write!(
-            html,
-            "<span style=\"display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;\
-             font-weight:700;color:{text};background:{background}\">{}</span> ",
-            severity.as_str().to_uppercase()
-        );
+        None => text,
     }
-    if let Some(number) = number {
-        let _ = write!(html, "<b>{number}.</b> ");
-    }
-    if item.text.is_empty() {
-        let _ = write!(html, "<b>{}</b>", link(&item.lead));
-    } else {
-        let _ = write!(
-            html,
-            "<b>{}</b><br>{}",
-            escape(&item.lead),
-            link(&item.text)
-        );
-    }
-    if !item.detail.is_empty() {
-        let _ = write!(
-            html,
-            "<div style=\"color:{MUTED};font-size:13px\">{}</div>",
-            escape(&item.detail)
-        );
-    }
-    html
 }
 
 fn transport(config: &Email) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
@@ -186,7 +196,9 @@ mod tests {
         let text = String::from_utf8(message.formatted()).unwrap();
         assert!(text.contains("multipart/alternative"));
         assert!(text.contains("Subject: Ronda: 1 new version in redis"));
-        assert!(html(&digest).contains("&lt;8.0&gt;"));
+        let html = html(&digest);
+        assert!(html.contains("&lt;8.0&gt;"));
+        assert!(html.contains(">Software</th>") && html.contains(">redis 1.0</td>"));
         transport(&config).unwrap();
     }
 }

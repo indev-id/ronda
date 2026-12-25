@@ -5,6 +5,11 @@ minor versions. Changes that need your attention are listed first.
 
 ## 0.3.0
 
+- **Tables**: messages in Slack, email and Mattermost show upgrades, vulnerabilities and new
+  versions as tables
+
+## 0.3.0
+
 - **Better order**: what cannot reach you comes later, with the reason. That is what only
   affects another operating system, is only used locally (`local_only`) or only comes with
   development packages. Nothing is hidden and no rating changes.

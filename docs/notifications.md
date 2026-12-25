@@ -16,6 +16,9 @@ Every message starts with what matters most and leaves out parts without content
 An upgrade can be shown next to a vulnerability even if the channel leaves out
 `security_update`, because it says how to fix it.
 
+Slack, email and Mattermost show each part as a table. The other channels get the same as
+a list. So does any service that accepts messages for Slack but no tables.
+
 Findings link to the page where you can read more: the advisory, the release, the
 end-of-life page, or for a failed check the page to look at by hand.
 
